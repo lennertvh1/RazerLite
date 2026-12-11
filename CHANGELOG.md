@@ -1,0 +1,23 @@
+# Changelog
+
+## 2.1.0
+
+- Multiple devices: mice, keyboards, mouse mats and other Razer accessories, 284 models in total, using the device list and protocol details from OpenRazer.
+- New Lighting page: static, spectrum, wave, wheel, breathing (one colour, two colours or random), reactive, starlight and blinking, plus brightness per zone. Lighting is re-applied when a device reconnects.
+- Built-in updates: RazerLite checks GitHub Releases and installs a new version with one click (the download is verified against GitHub's SHA-256).
+- Polling rate and DPI now use the exact command each device expects (for example the DeathAdder V3 Pro reads DPI without the storage flag and uses the classic polling command over HyperSpeed).
+- Kraken headsets are listed but not supported yet; they use a different protocol.
+
+## 2.0.2
+
+- The Active badge follows the DPI button on the mouse.
+- "Set active" switches the DPI stage immediately.
+
+## 2.0.1
+
+- Fixed a crash at startup on Windows (the exe was built against Mono's API instead of .NET Framework's).
+- Startup log and error messages instead of silently quitting.
+
+## 2.0.0
+
+- New interface built with Astryx, in English.

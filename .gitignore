@@ -1,0 +1,7 @@
+node_modules/
+web/dist/
+build/
+dist/
+v1/
+*.exe
+*.zip
