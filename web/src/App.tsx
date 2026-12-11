@@ -377,6 +377,25 @@ function UpdateBanner({state, run}: {state: AppState | null; run: Run}) {
   );
 }
 
+function FixPermissions() {
+  const showToast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      label="Fix permissions"
+      size="sm"
+      variant="primary"
+      isLoading={busy}
+      onClick={async () => {
+        setBusy(true);
+        const r = await post('fix-permissions');
+        showToast({body: r.message, type: r.ok ? 'info' : 'error'});
+        setBusy(false);
+      }}
+    />
+  );
+}
+
 function StatusBanner({state, device, loadError, onRetry}: {state: AppState | null; device?: Device; loadError: string | null; onRetry: () => void}) {
   if (loadError) return <Banner status="error" title="Lost contact with RazerLite" description={loadError} collapsible={false} />;
   if (!state) return null;
@@ -388,7 +407,7 @@ function StatusBanner({state, device, loadError, onRetry}: {state: AppState | nu
         collapsible={false}
         title="No supported Razer devices found"
         description={state.error ?? 'Plug in your devices (or their dongles), and make sure Razer Synapse is closed.'}
-        endContent={retry}
+        endContent={state.platform === 'linux' && state.error ? <FixPermissions /> : retry}
       />
     );
   if (device && !device.responsive)
@@ -948,7 +967,8 @@ function ButtonsPage({state, device, run}: {state: AppState; device: Device; run
           status="warning"
           collapsible={false}
           title="Button remapping isn't active"
-          description="RazerLite couldn't install its mouse hook. Restart it; if this keeps happening, check whether security software is blocking it."
+          description={state.hookProblem ?? "RazerLite couldn't install its mouse hook. Restart it; if this keeps happening, check whether security software is blocking it."}
+          endContent={state.platform === 'linux' ? <FixPermissions /> : undefined}
         />
       )}
       <Section title="Mapping" description="Changes take effect immediately. RazerLite needs to keep running in the tray for these to work.">

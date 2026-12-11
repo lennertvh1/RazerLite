@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may call RazerLite's own commands.",
-  "windows": ["main"],
+  "description": "RazerLite windows may call RazerLite's own commands.",
+  "windows": ["main", "osd"],
   "permissions": ["core:default"]
 }

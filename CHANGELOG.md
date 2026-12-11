@@ -5,7 +5,10 @@
 - **New: RazerLite for Windows, macOS and Linux.** A new app (Tauri + Rust) with installers: a setup for Windows, a .dmg for macOS, and .deb, .rpm and AppImage packages for Linux. Same interface, same settings file.
 - The new app compiles OpenRazer's own protocol code (razerchromacommon.c) instead of a translation, so every device gets exactly the commands the Linux driver sends.
 - Linux packages install a udev rule so RazerLite can talk to Razer devices without root.
-- Not in the new app yet: button remapping and the updater (they're next). The classic Windows exe keeps both.
+- Button remapping on all three systems: a low-level hook on Windows, an event tap on macOS (asks for Accessibility permission once), and evdev/uinput on Linux (works on X11 and Wayland; the mouse is only taken over while a button is actually remapped).
+- The DPI badge next to the cursor is back, as a small window.
+- Built-in updates on all three systems: Windows runs the new installer silently, macOS swaps in the new app, Linux updates the AppImage itself or installs the .deb/.rpm through the system password prompt. Every download is checked against GitHub's SHA-256.
+- Linux: a *Fix permissions* button installs the udev rule when you use the AppImage.
 
 - Devices in the sidebar are cards again, with the battery bar and a clear Charging indicator.
 - Buttons moved under the mouse, next to Performance and Power.

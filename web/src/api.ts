@@ -74,6 +74,7 @@ export interface AppState {
   devChannel: boolean;
   platform?: 'windows' | 'macos' | 'linux';
   hookActive: boolean;
+  hookProblem?: string | null;
   update?: UpdateInfo;
 }
 

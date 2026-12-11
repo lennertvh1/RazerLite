@@ -132,7 +132,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          find src-tauri/target -path '*/release/bundle/*' -type f -name 'RazerLite*' \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
           if [ -d src-tauri/target/universal-apple-darwin/release/bundle/macos/RazerLite.app ]; then
             tar -C src-tauri/target/universal-apple-darwin/release/bundle/macos -czf out/RazerLite-macos.app.tar.gz RazerLite.app
           fi

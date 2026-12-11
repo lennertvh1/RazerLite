@@ -44,7 +44,7 @@ pub struct Host {
     pub set_autostart: Box<dyn Fn(bool) -> Result<(), String> + Send>,
     pub hook_active: Box<dyn Fn() -> bool + Send>,
     pub update_state: Box<dyn Fn() -> Option<Value> + Send>,
-    pub update_check: Box<dyn Fn() -> (bool, String) + Send>,
+    pub update_check: Box<dyn Fn(bool) -> (bool, String) + Send>,
     pub update_install: Box<dyn Fn() -> Result<String, String> + Send>,
 }
 
@@ -434,16 +434,12 @@ impl Controller {
             "buttons": btns, "sniperDpi": self.sniper_dpi,
             "autostart": (self.host.get_autostart)(), "reapply": self.cfg.get_bool("opt.reapply", true),
             "autoUpdate": self.cfg.get_bool("opt.autoupdate", true), "devChannel": self.cfg.get_bool("opt.devchannel", false),
-            "hookActive": (self.host.hook_active)(),
+            "hookActive": (self.host.hook_active)(), "hookProblem": input::hook_problem(),
         });
         if let Some(u) = (self.host.update_state)() {
             st["update"] = u;
         }
         st
-    }
-
-    pub fn setting_bool(&self, k: &str, default: bool) -> bool {
-        self.cfg.get_bool(k, default)
     }
 
     // ------------------------------------------------------------ API
@@ -475,14 +471,15 @@ impl Controller {
                 if let Some(v) = b("devChannel") {
                     self.cfg.set_bool("opt.devchannel", v);
                     self.cfg.save();
-                    let _ = (self.host.update_check)();
+                    let _ = (self.host.update_check)(v);
                     return (true, if v { "Development builds on.".into() } else { "Back on stable releases.".into() });
                 }
                 self.cfg.save();
                 return (true, "Saved.".into());
             }
             "buttons" => return self.save_buttons(body),
-            "update/check" => return (self.host.update_check)(),
+            "update/check" => return (self.host.update_check)(self.cfg.get_bool("opt.devchannel", false)),
+            "fix-permissions" => return self.fix_permissions(),
             "update/install" => {
                 return match (self.host.update_install)() {
                     Ok(m) => (true, m),
@@ -618,6 +615,29 @@ impl Controller {
         }
     }
 
+    /// (check automatically, development channel)
+    pub fn update_prefs(&self) -> (bool, bool) {
+        (self.cfg.get_bool("opt.autoupdate", true), self.cfg.get_bool("opt.devchannel", false))
+    }
+
+    /// Linux without the .deb/.rpm (e.g. AppImage): install the udev rule through pkexec.
+    fn fix_permissions(&mut self) -> (bool, String) {
+        if !cfg!(target_os = "linux") {
+            return (false, "Only needed on Linux.".into());
+        }
+        let rules = include_str!("../linux/70-razerlite.rules");
+        let script = format!(
+            "cat > /etc/udev/rules.d/70-razerlite.rules <<'RULES'\n{rules}RULES\nudevadm control --reload-rules && udevadm trigger"
+        );
+        let ok = std::process::Command::new("pkexec").args(["/bin/sh", "-c", &script]).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return (false, "Permissions weren't changed (password cancelled, or pkexec is missing).".into());
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        self.discover();
+        (true, "Done. Unplug and replug your Razer devices if they still don't show up; restart RazerLite for button remapping.".into())
+    }
+
     // ------------------------------------------------------------ buttons
     fn load_buttons(&mut self) {
         let mut map = ButtonMap::default();
@@ -625,6 +645,7 @@ impl Controller {
             map.actions.insert(b, ActionKind::parse(&self.cfg.get(&format!("btn.{}", b.name()), "Default")));
             map.combos.insert(b, KeyCombo::parse(&self.cfg.get(&format!("btn.{}.keys", b.name()), "")));
         }
+        input::set_remap_active(map.actions.values().any(|a| *a != ActionKind::Default));
         if let Ok(mut w) = self.buttons.write() {
             *w = map;
         }
