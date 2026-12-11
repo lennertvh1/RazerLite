@@ -50,7 +50,7 @@ python3 tools/transpile_chroma.py openrazer/driver/razerchromacommon.c src/Chrom
 
 ### Releasing
 
-Bump `AssemblyVersion` in `src/Program.cs`, add a section to `CHANGELOG.md`, then push a tag such as `v2.1.1`. The GitHub Actions workflow builds the exe on Windows, runs the self-test and publishes the release; running copies of RazerLite offer the update.
+Bump `AssemblyVersion` in `src/Program.cs`, add a section to `CHANGELOG.md`, then push a tag such as `v2.1.1`, or run the *Build* workflow manually with *release* set to the version. The GitHub Actions workflow builds the exe on Windows, runs the self-test and publishes the release; running copies of RazerLite offer the update.
 
 ## License
 

@@ -1,13 +1,19 @@
 name: Build
 
 # Every push builds and self-tests the exe on Windows.
-# Pushing a tag like v2.1.0 also publishes a GitHub release, which the in-app updater picks up.
+# A release (picked up by the in-app updater) is published either by pushing a tag like v2.1.0,
+# or by running this workflow manually with "release" set to the version number.
 on:
   push:
     branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Version to release, e.g. 2.1.0 (leave empty to only build)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -15,10 +21,12 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.release != '' && format('v{0}', inputs.release) || '') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -44,10 +52,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
 
       - name: Check version matches tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         shell: pwsh
         run: |
-          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $tag = $env:RELEASE_TAG.TrimStart('v')
           $exe = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion
           if (-not $exe.StartsWith($tag)) { throw "Tag $tag doesn't match exe version $exe (update AssemblyVersion in src/Program.cs)" }
 
@@ -61,13 +69,13 @@ jobs:
           Compress-Archive -Path dist\RazerLite -DestinationPath "dist\RazerLite-$v.zip" -Force
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: RazerLite-${{ env.VERSION }}
           path: build/RazerLite.exe
 
       - name: Release notes from CHANGELOG.md
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         shell: pwsh
         run: |
           $text = Get-Content CHANGELOG.md -Raw
@@ -76,8 +84,8 @@ jobs:
           Set-Content -Path notes.md -Value $notes
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: gh release create "${{ github.ref_name }}" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --title "RazerLite $env:VERSION" --notes-file notes.md
+        run: gh release create "$env:RELEASE_TAG" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --target "${{ github.sha }}" --title "RazerLite $env:VERSION" --notes-file notes.md
