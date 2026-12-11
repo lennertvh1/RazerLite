@@ -48,6 +48,11 @@ python3 tools/transpile_chroma.py openrazer/driver/razerchromacommon.c src/Chrom
   openrazer/driver/razermouse_driver.h openrazer/driver/razerkbd_driver.h openrazer/driver/razeraccessory_driver.h
 ```
 
+### Branches and releases
+
+- `main` is the stable line. Releases are published from it.
+- `dev` is where new work lands first. Every push to `dev` is built, self-tested and published as a prerelease named `vX.Y.Z-dev.N` (N is the CI run number). In the app, *Settings → Updates → Development builds* switches to these.
+
 ### Releasing
 
 Bump `AssemblyVersion` in `src/Program.cs`, add a section to `CHANGELOG.md`, then push a tag such as `v2.1.1`, or run the *Build* workflow manually with *release* set to the version. The GitHub Actions workflow builds the exe on Windows, runs the self-test and publishes the release; running copies of RazerLite offer the update.

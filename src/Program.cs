@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("RazerLite")]
 [assembly: System.Reflection.AssemblyProduct("RazerLite")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.1.0")]
 
 namespace RazerLite
 {
@@ -20,15 +20,38 @@ namespace RazerLite
         [DllImport("user32.dll")] static extern uint RegisterWindowMessage(string s);
 
         public static int WM_SHOWME = -1;
+        /// <summary>Stable builds are X.Y.Z.0; CI dev builds carry the run number as the 4th part.</summary>
+        public static Version FullVersion { get { return typeof(Program).Assembly.GetName().Version; } }
+        public static bool IsDevBuild { get { return FullVersion.Revision > 0; } }
         public static string Version
         {
-            get { var v = typeof(Program).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
+            get
+            {
+                var v = FullVersion;
+                return v.Major + "." + v.Minor + "." + v.Build + (v.Revision > 0 ? "-dev." + v.Revision : "");
+            }
         }
 
         [STAThread]
         static void Main(string[] args)
         {
             if (Array.Exists(args, x => x == "--selftest")) { Environment.Exit(SelfTest.Run()); }
+            if (Array.Exists(args, x => x == "--check-update"))
+            {
+                // Diagnostics: print what the updater would offer. Add --dev for the development channel.
+                try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }
+                bool dev = Array.Exists(args, x => x == "--dev");
+                var u = new Updater { DevChannel = () => dev };
+                // Test hooks: --as=2.1.1.5 pretends to be that version; --json=<file> reads the API reply from a file.
+                foreach (var a in args)
+                {
+                    if (a.StartsWith("--as=")) u.CurrentOverride = new Version(a.Substring(5));
+                    if (a.StartsWith("--json=")) { var f = a.Substring(7); u.Fetch = _ => System.IO.File.ReadAllText(f); }
+                }
+                u.CheckNow();
+                Console.WriteLine(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(u.StateJson()));
+                Environment.Exit(0);
+            }
             Log.Write("---- RazerLite " + Program.Version + " starting, args: " + string.Join(" ", args) + ", .NET " + Environment.Version + ", " + Environment.OSVersion);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Fatal(e.ExceptionObject as Exception);
             Application.ThreadException += (s, e) => Fatal(e.Exception);
@@ -101,6 +124,7 @@ namespace RazerLite
             _ctl.SetAutostart = SetAutostart;
             _ctl.HookActive = () => _hook != null && _hook.Active;
             _ctl.Updater = new Updater { Quit = () => { try { BeginInvoke((Action)Quit); } catch { } } };
+            _ctl.Updater.DevChannel = () => _cfg.GetBool("opt.devchannel", false);
             if (!demo) _ctl.Updater.StartBackground(() => _cfg.GetBool("opt.autoupdate", true));
 
             StartHookThread();

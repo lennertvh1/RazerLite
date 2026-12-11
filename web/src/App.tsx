@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 
 import {Layout, LayoutContent, LayoutPanel, VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text, Heading} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
+import {ClickableCard} from '@astryxdesign/core/ClickableCard';
 import {Button} from '@astryxdesign/core/Button';
 import {Slider} from '@astryxdesign/core/Slider';
 import {NumberInput} from '@astryxdesign/core/NumberInput';
@@ -12,6 +13,7 @@ import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/Segment
 import {List, ListItem} from '@astryxdesign/core/List';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
+import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Divider} from '@astryxdesign/core/Divider';
@@ -70,6 +72,7 @@ function pagesFor(d: Device | undefined): Page[] {
   const pages: Page[] = [];
   if (d && (d.caps.dpi || d.caps.stages || d.caps.polling)) pages.push('performance');
   if (d && d.zones.length > 0) pages.push('lighting');
+  if (d && d.type === 'mouse') pages.push('buttons');
   if (d && (d.caps.battery || d.caps.idle)) pages.push('power');
   return pages;
 }
@@ -126,9 +129,7 @@ export default function App() {
   const devices = state?.devices ?? [];
   const device = devices.find(d => d.key === selected) ?? devices[0];
   const devicePages = pagesFor(device);
-  const hasMouse = devices.some(d => d.type === 'mouse');
-  const effectivePage: Page =
-    page === 'settings' || (page === 'buttons' && hasMouse) || devicePages.includes(page) ? page : devicePages[0] ?? (hasMouse ? 'buttons' : 'settings');
+  const effectivePage: Page = page === 'settings' || devicePages.includes(page) ? page : devicePages[0] ?? 'settings';
 
   const selectDevice = (key: string) => {
     setSelected(key);
@@ -138,6 +139,7 @@ export default function App() {
   const pageNav: {id: Page; label: string; icon: typeof Gauge}[] = [
     {id: 'performance', label: 'Performance', icon: Gauge},
     {id: 'lighting', label: 'Lighting', icon: Sparkles},
+    {id: 'buttons', label: 'Buttons', icon: MousePointerClick},
     {id: 'power', label: 'Power', icon: BatteryMedium},
   ];
 
@@ -166,22 +168,19 @@ export default function App() {
             {state ? 'None connected' : 'Looking…'}
           </Text>
         ) : (
-          <List density="spacious">
+          <VStack gap={2}>
             {devices.map(d => (
-              <ListItem
+              <DeviceCard
                 key={d.key}
-                label={d.name.replace(/^Razer /, '')}
-                description={d.responsive ? (d.battery >= 0 ? `${d.connection} · ${d.battery}%${d.charging ? ' ⚡' : ''}` : d.connection) : 'Not responding'}
-                startContent={<Icon icon={TYPE_ICON[d.type] ?? Box} color={d.key === device?.key ? 'accent' : 'secondary'} />}
-                endContent={<StatusDot variant={d.responsive ? 'success' : 'warning'} label={d.responsive ? 'Connected' : 'Not responding'} />}
-                isSelected={d.key === device?.key && effectivePage !== 'settings' && effectivePage !== 'buttons'}
-                onClick={() => {
+                device={d}
+                isSelected={d.key === device?.key && effectivePage !== 'settings'}
+                onSelect={() => {
                   selectDevice(d.key);
-                  if (effectivePage === 'settings' || effectivePage === 'buttons') setPage(pagesFor(d)[0] ?? 'settings');
+                  if (effectivePage === 'settings' || !pagesFor(d).includes(effectivePage)) setPage(pagesFor(d)[0] ?? 'settings');
                 }}
               />
             ))}
-          </List>
+          </VStack>
         )}
       </VStack>
 
@@ -212,14 +211,6 @@ export default function App() {
           RazerLite
         </Text>
         <List density="balanced">
-          {hasMouse && (
-            <ListItem
-              label="Buttons"
-              startContent={<Icon icon={MousePointerClick} />}
-              isSelected={effectivePage === 'buttons'}
-              onClick={() => setPage('buttons')}
-            />
-          )}
           <ListItem
             label="Settings"
             startContent={<Icon icon={Settings2} />}
@@ -233,6 +224,7 @@ export default function App() {
       <StackItem size="fill">
         <VStack gap={1} height="100%" vAlign="end" paddingInline={2}>
           {state?.demo && <Badge label="Demo mode" variant="warning" />}
+          {state?.update?.isDevBuild && <Badge label="Development build" variant="orange" />}
           <Text type="supporting" color="secondary">
             v{state?.version ?? '…'} · not affiliated with Razer
           </Text>
@@ -258,12 +250,51 @@ export default function App() {
             {state && device && effectivePage === 'performance' && <PerformancePage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'lighting' && <LightingPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'power' && <PowerPage key={device.key} device={device} run={run} />}
-            {state && effectivePage === 'buttons' && <ButtonsPage state={state} run={run} />}
+            {state && device && effectivePage === 'buttons' && <ButtonsPage state={state} device={device} run={run} />}
             {state && effectivePage === 'settings' && <SettingsPage state={state} run={run} />}
           </VStack>
         </LayoutContent>
       }
     />
+  );
+}
+
+function DeviceCard({device: d, isSelected, onSelect}: {device: Device; isSelected: boolean; onSelect: () => void}) {
+  const ok = d.responsive;
+  const lowBattery = ok && d.battery >= 0 && d.battery <= 15 && !d.charging;
+  return (
+    <ClickableCard label={d.name} onClick={onSelect} variant={isSelected ? 'green' : 'muted'} padding={4}>
+      <VStack gap={3}>
+        <HStack gap={2} vAlign="center">
+          <StatusDot variant={ok ? 'success' : 'warning'} label={ok ? 'Connected' : 'Not responding'} isPulsing={!ok} />
+          <StackItem size="fill">
+            <Text weight="semibold" maxLines={1}>
+              {d.name.replace(/^Razer /, '')}
+            </Text>
+          </StackItem>
+          <Icon icon={TYPE_ICON[d.type] ?? Box} size="sm" color={isSelected ? 'accent' : 'secondary'} />
+        </HStack>
+        <Text type="supporting" color="secondary">
+          {ok ? d.connection : 'Not responding'}
+        </Text>
+        {ok && d.battery >= 0 && (
+          <VStack gap={2}>
+            <HStack hAlign="between" vAlign="center">
+              <HStack gap={1} vAlign="center">
+                <Icon icon={d.charging ? BatteryCharging : BatteryMedium} size="sm" color={d.charging ? 'accent' : lowBattery ? 'warning' : 'secondary'} />
+                <Text type="supporting" color={d.charging ? 'accent' : 'secondary'}>
+                  {d.charging ? 'Charging' : 'Battery'}
+                </Text>
+              </HStack>
+              <Text type="supporting" weight="semibold" hasTabularNumbers>
+                {d.battery}%
+              </Text>
+            </HStack>
+            <ProgressBar label="Battery level" isLabelHidden value={d.battery} variant={lowBattery ? 'warning' : 'accent'} />
+          </VStack>
+        )}
+      </VStack>
+    </ClickableCard>
   );
 }
 
@@ -310,14 +341,24 @@ function UpdateBanner({state, run}: {state: AppState | null; run: Run}) {
   if (!u?.available) return null;
   return (
     <Banner
-      status="success"
+      status={u.latestIsDev ? 'warning' : 'success'}
       icon={<Icon icon={Download} />}
-      title={`RazerLite ${u.latest} is available`}
-      description={`You have ${u.current}. Installing takes a few seconds; RazerLite restarts by itself.`}
+      title={
+        u.switchToStable
+          ? `Switch back to stable RazerLite ${u.latest}`
+          : u.latestIsDev
+            ? `Development build ${u.latest} is available`
+            : `RazerLite ${u.latest} is available`
+      }
+      description={
+        u.switchToStable
+          ? `You're on development build ${u.current}. This installs the latest stable release; RazerLite restarts by itself.`
+          : `You have ${u.current}. Installing takes a few seconds; RazerLite restarts by itself.`
+      }
       collapsible={u.notes ? {defaultIsOpen: false} : false}
       endContent={
         <Button
-          label={u.installing || busy ? 'Installing…' : 'Install and restart'}
+          label={u.installing || busy ? 'Installing…' : u.switchToStable ? 'Switch to stable' : 'Install and restart'}
           variant="primary"
           size="sm"
           isLoading={u.installing || busy}
@@ -880,7 +921,7 @@ const BUTTONS: {id: ButtonId; label: string; hint: string; icon: typeof Gauge}[]
   {id: 'Middle', label: 'Wheel click', hint: 'Press the scroll wheel · default: Middle click', icon: CircleDot},
 ];
 
-function ButtonsPage({state, run}: {state: AppState; run: Run}) {
+function ButtonsPage({state, device, run}: {state: AppState; device: Device; run: Run}) {
   // Local copy so picking “Key combination…” can wait for a keystroke before saving.
   const [map, setMap] = useState(state.buttons);
   const [sniper, setSniper] = useState(state.sniperDpi);
@@ -901,7 +942,7 @@ function ButtonsPage({state, run}: {state: AppState; run: Run}) {
 
   return (
     <VStack gap={6}>
-      <PageHeader title="Buttons" description="Remap the thumb buttons and the wheel click of your mouse. Left and right click always stay as they are. DPI actions apply to your first connected mouse." />
+      <PageHeader device={device} title="Buttons" description="Remap the thumb buttons and the wheel click. Left and right click always stay as they are." />
       {!state.hookActive && !state.demo && (
         <Banner
           status="warning"
@@ -1076,6 +1117,7 @@ function PowerPage({device, run}: {device: Device; run: Run}) {
 function SettingsPage({state, run}: {state: AppState; run: Run}) {
   const [scanning, setScanning] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [confirmDev, setConfirmDev] = useState(false);
   const u = state.update;
   return (
     <VStack gap={6}>
@@ -1127,14 +1169,46 @@ function SettingsPage({state, run}: {state: AppState; run: Run}) {
             }}
           />
         }>
-        <Switch
-          label="Check for updates automatically"
-          description="Looks at GitHub Releases when RazerLite starts and every 6 hours. Nothing is installed without your click."
-          value={state.autoUpdate}
-          onChange={v => run('options', {autoUpdate: v})}
-          labelPosition="start"
-          labelSpacing="spread"
-          width="100%"
+        <VStack gap={5}>
+          <Switch
+            label="Check for updates automatically"
+            description="Looks at GitHub Releases when RazerLite starts and every 6 hours. Nothing is installed without your click."
+            value={state.autoUpdate}
+            onChange={v => run('options', {autoUpdate: v})}
+            labelPosition="start"
+            labelSpacing="spread"
+            width="100%"
+          />
+          <Divider />
+          <Switch
+            label="Development builds"
+            description="Get the newest builds from the dev branch, before they become a release."
+            value={state.devChannel}
+            onChange={v => (v ? setConfirmDev(true) : run('options', {devChannel: false}))}
+            labelPosition="start"
+            labelSpacing="spread"
+            width="100%"
+          />
+          {state.devChannel && (
+            <Banner
+              status="warning"
+              collapsible={false}
+              title="You're on the development channel"
+              description="Dev builds are tested automatically but not by hand. They can have bugs, and in rare cases send a device a setting it doesn't like (unplugging it resets that). Turn this off to go back to the latest stable release."
+            />
+          )}
+        </VStack>
+        <AlertDialog
+          isOpen={confirmDev}
+          onOpenChange={setConfirmDev}
+          title="Switch to development builds?"
+          description="Development builds come straight from the dev branch. They're built and self-tested automatically, but nobody has tried them on real hardware yet: features can be unfinished or broken, and a bug could send a device a setting it doesn't expect. You can switch back to stable at any time."
+          actionLabel="Use development builds"
+          actionVariant="primary"
+          onAction={async () => {
+            setConfirmDev(false);
+            await run('options', {devChannel: true});
+          }}
         />
       </Section>
 

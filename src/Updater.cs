@@ -21,6 +21,17 @@ namespace RazerLite
         public const string Repo = "lennertvh1/RazerLite";
         const string AssetName = "RazerLite.exe";
 
+        /// <summary>True when the user opted into development builds (prereleases from the dev branch).</summary>
+        public Func<bool> DevChannel = () => false;
+        /// <summary>Test hook: returns the GitHub API JSON instead of fetching it.</summary>
+        public Func<bool, string> Fetch;
+        /// <summary>Test hook: pretend to be this version.</summary>
+        public Version CurrentOverride;
+        Version Current { get { return CurrentOverride ?? Program.FullVersion; } }
+        bool CurrentIsDev { get { return Current.Revision > 0; } }
+        Version _latestFull;
+        bool _latestIsDev;
+
         readonly object _lock = new object();
         public string LatestVersion { get; private set; }
         public string Notes { get; private set; }
@@ -33,7 +44,39 @@ namespace RazerLite
 
         public Action Quit = () => { };
 
-        public bool Available { get { return LatestVersion != null && IsNewer(LatestVersion, Program.Version) && _assetUrl != null; } }
+        public bool Available
+        {
+            get
+            {
+                if (_latestFull == null || _assetUrl == null) return false;
+                if (_latestFull > Current) return true;
+                // Left the dev channel while running a dev build: offer the stable build, even if it's older.
+                return !DevChannel() && CurrentIsDev && !_latestIsDev;
+            }
+        }
+
+        /// <summary>The offered build is a step back to stable rather than an upgrade.</summary>
+        public bool IsSwitchToStable { get { return Available && !_latestIsDev && CurrentIsDev && !(_latestFull > Current); } }
+
+        /// <summary>"v2.1.1" -> 2.1.1.0, "v2.1.1-dev.15" -> 2.1.1.15</summary>
+        public static Version ParseTag(string tag)
+        {
+            tag = (tag ?? "").TrimStart('v', 'V');
+            int rev = 0;
+            int dash = tag.IndexOf('-');
+            if (dash >= 0)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(tag.Substring(dash), @"(\d+)$");
+                if (m.Success) int.TryParse(m.Groups[1].Value, out rev);
+                tag = tag.Substring(0, dash);
+            }
+            var parts = tag.Split('.');
+            int a = 0, b = 0, c = 0;
+            if (parts.Length > 0) int.TryParse(parts[0], out a);
+            if (parts.Length > 1) int.TryParse(parts[1], out b);
+            if (parts.Length > 2) int.TryParse(parts[2], out c);
+            return new Version(a, b, c, rev);
+        }
 
         public void StartBackground(Func<bool> enabled)
         {
@@ -47,20 +90,38 @@ namespace RazerLite
             {
                 try
                 {
-                    var json = Get("https://api.github.com/repos/" + Repo + "/releases/latest");
-                    var r = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
-                    LatestVersion = Convert.ToString(r["tag_name"]).TrimStart('v', 'V');
-                    Notes = r.ContainsKey("body") ? Convert.ToString(r["body"]) : "";
-                    PageUrl = Convert.ToString(r["html_url"]);
-                    _assetUrl = null; _assetSha256 = null;
-                    foreach (Dictionary<string, object> a in (ArrayList)r["assets"])
+                    bool dev = DevChannel();
+                    string json = Fetch != null ? Fetch(dev) : Get("https://api.github.com/repos/" + Repo + (dev ? "/releases?per_page=30" : "/releases/latest"));
+                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                    var candidates = new List<Dictionary<string, object>>();
+                    if (dev)
                     {
-                        if (!string.Equals(Convert.ToString(a["name"]), AssetName, StringComparison.OrdinalIgnoreCase)) continue;
-                        _assetUrl = Convert.ToString(a["browser_download_url"]);
-                        object digest;
-                        if (a.TryGetValue("digest", out digest) && digest != null && Convert.ToString(digest).StartsWith("sha256:"))
-                            _assetSha256 = Convert.ToString(digest).Substring(7).ToLowerInvariant();
+                        foreach (Dictionary<string, object> r in ser.Deserialize<ArrayList>(json))
+                            if (!(r.ContainsKey("draft") && r["draft"] is bool && (bool)r["draft"])) candidates.Add(r);
                     }
+                    else candidates.Add(ser.Deserialize<Dictionary<string, object>>(json));
+
+                    Dictionary<string, object> best = null; Version bestV = null; string bestUrl = null, bestSha = null;
+                    foreach (var r in candidates)
+                    {
+                        var v = ParseTag(Convert.ToString(r["tag_name"]));
+                        string url = null, sha = null;
+                        foreach (Dictionary<string, object> a in (ArrayList)r["assets"])
+                        {
+                            if (!string.Equals(Convert.ToString(a["name"]), AssetName, StringComparison.OrdinalIgnoreCase)) continue;
+                            url = Convert.ToString(a["browser_download_url"]);
+                            object digest;
+                            if (a.TryGetValue("digest", out digest) && digest != null && Convert.ToString(digest).StartsWith("sha256:"))
+                                sha = Convert.ToString(digest).Substring(7).ToLowerInvariant();
+                        }
+                        if (url == null) continue;
+                        if (bestV == null || v > bestV) { best = r; bestV = v; bestUrl = url; bestSha = sha; }
+                    }
+                    _latestFull = bestV; _assetUrl = bestUrl; _assetSha256 = bestSha;
+                    _latestIsDev = bestV != null && bestV.Revision > 0;
+                    LatestVersion = bestV == null ? null : bestV.Major + "." + bestV.Minor + "." + bestV.Build + (bestV.Revision > 0 ? "-dev." + bestV.Revision : "");
+                    Notes = best != null && best.ContainsKey("body") ? Convert.ToString(best["body"]) : "";
+                    PageUrl = best != null ? Convert.ToString(best["html_url"]) : null;
                     Error = null;
                     Log.Write("update check: latest " + LatestVersion + ", running " + Program.Version);
                 }
@@ -152,6 +213,7 @@ namespace RazerLite
                 { "current", Program.Version }, { "latest", LatestVersion }, { "available", Available },
                 { "notes", Notes }, { "url", PageUrl ?? "https://github.com/" + Repo + "/releases" },
                 { "error", Error }, { "checked", LastCheck == DateTime.MinValue ? null : LastCheck.ToString("HH:mm") },
+                { "isDevBuild", Program.IsDevBuild }, { "latestIsDev", _latestIsDev }, { "switchToStable", IsSwitchToStable },
                 { "installing", Installing },
             };
         }
@@ -167,17 +229,5 @@ namespace RazerLite
         }
 
         static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch { } }
-
-        public static bool IsNewer(string a, string b)
-        {
-            Version va, vb;
-            return Version.TryParse(Norm(a), out va) && Version.TryParse(Norm(b), out vb) && va > vb;
-        }
-
-        static string Norm(string v)
-        {
-            v = (v ?? "").Split('-')[0];
-            return v.Split('.').Length == 2 ? v + ".0" : v;
-        }
     }
 }

@@ -1,11 +1,14 @@
 name: Build
 
 # Every push builds and self-tests the exe on Windows.
-# A release (picked up by the in-app updater) is published either by pushing a tag like v2.1.0,
-# or by running this workflow manually with "release" set to the version number.
+#  * main: build only.
+#  * dev:  also publishes a prerelease "vX.Y.Z-dev.N" (N = run number) for the in-app
+#          "Development builds" channel.
+#  * Stable releases: push a tag like v2.1.0, or run this workflow manually with
+#    "release" set to the version number.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -23,6 +26,7 @@ jobs:
     runs-on: windows-latest
     env:
       RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.release != '' && format('v{0}', inputs.release) || '') }}
+      IS_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -31,6 +35,20 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Stamp development build number
+        if: env.IS_DEV == 'true'
+        shell: pwsh
+        run: |
+          $file = 'src/Program.cs'
+          $src = Get-Content $file -Raw
+          $m = [regex]::Match($src, 'AssemblyVersion\("(\d+)\.(\d+)\.(\d+)\.0"\)')
+          if (-not $m.Success) { throw 'AssemblyVersion X.Y.Z.0 not found in src/Program.cs' }
+          $base = "$($m.Groups[1].Value).$($m.Groups[2].Value).$($m.Groups[3].Value)"
+          $run = '${{ github.run_number }}'
+          Set-Content $file ($src -replace 'AssemblyVersion\("\d+\.\d+\.\d+\.0"\)', "AssemblyVersion(""$base.$run"")") -NoNewline
+          "DEV_TAG=v$base-dev.$run" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION=$base-dev.$run" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build UI
         working-directory: web
@@ -57,30 +75,38 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG.TrimStart('v')
           $exe = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion
-          if (-not $exe.StartsWith($tag)) { throw "Tag $tag doesn't match exe version $exe (update AssemblyVersion in src/Program.cs)" }
+          if ($exe -ne "$tag.0") { throw "Tag $tag doesn't match exe version $exe (update AssemblyVersion in src/Program.cs)" }
 
       - name: Package
         shell: pwsh
         run: |
-          $v = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion -replace '\.0$',''
+          if (-not $env:VERSION) {
+            $env:VERSION = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion -replace '\.0$',''
+            "VERSION=$env:VERSION" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
           New-Item -ItemType Directory -Force dist\RazerLite | Out-Null
           Copy-Item build\RazerLite.exe dist\RazerLite\
           Copy-Item README.md, LICENSE dist\RazerLite\
-          Compress-Archive -Path dist\RazerLite -DestinationPath "dist\RazerLite-$v.zip" -Force
-          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Compress-Archive -Path dist\RazerLite -DestinationPath "dist\RazerLite-$env:VERSION.zip" -Force
 
       - uses: actions/upload-artifact@v5
         with:
           name: RazerLite-${{ env.VERSION }}
           path: build/RazerLite.exe
 
-      - name: Release notes from CHANGELOG.md
-        if: env.RELEASE_TAG != ''
+      - name: Release notes
+        if: env.RELEASE_TAG != '' || env.DEV_TAG != ''
         shell: pwsh
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          $text = Get-Content CHANGELOG.md -Raw
-          $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($env:VERSION))\b.*?\r?\n(.*?)(?=^## |\z)")
-          $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "RazerLite $env:VERSION" }
+          if ($env:DEV_TAG) {
+            $notes = "Development build from the dev branch ($('${{ github.sha }}'.Substring(0,7))). Not tested on real hardware yet.`n`n$env:COMMIT_MESSAGE"
+          } else {
+            $text = Get-Content CHANGELOG.md -Raw
+            $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($env:VERSION))\b.*?\r?\n(.*?)(?=^## |\z)")
+            $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "RazerLite $env:VERSION" }
+          }
           Set-Content -Path notes.md -Value $notes
 
       - name: Publish release
@@ -89,3 +115,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: gh release create "$env:RELEASE_TAG" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --target "${{ github.sha }}" --title "RazerLite $env:VERSION" --notes-file notes.md
+
+      - name: Publish development build
+        if: env.DEV_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create "$env:DEV_TAG" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --target "${{ github.sha }}" --prerelease --title "RazerLite $env:VERSION (development build)" --notes-file notes.md

@@ -51,7 +51,7 @@ namespace RazerLite
             {
                 case "firmware_version": a[0] = 1; a[1] = 4; break;
                 case "charge_level": a[1] = (byte)(_battery * 255 / 100); break;
-                case "charge_status": a[1] = 0; break;
+                case "charge_status": a[1] = 1; break; // show the charging look in the demo
                 case "dpi":
                     if (write) { _dpi = Convert.ToInt32(p["dpi_x"]); _poll = Math.Min(_poll, 1000); }
                     a[1] = (byte)(_dpi >> 8); a[2] = (byte)_dpi; a[3] = a[1]; a[4] = a[2];

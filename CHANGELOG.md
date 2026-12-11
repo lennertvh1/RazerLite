@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- Devices in the sidebar are cards again, with the battery bar and a clear Charging indicator.
+- Buttons moved under the mouse, next to Performance and Power.
+- New "Development builds" switch under Settings → Updates (with a warning first): get builds from the dev branch before they're released. Turning it off offers the latest stable release again.
+
 ## 2.1.0
 
 - Multiple devices: mice, keyboards, mouse mats and other Razer accessories, 284 models in total, using the device list and protocol details from OpenRazer.

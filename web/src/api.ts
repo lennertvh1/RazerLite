@@ -55,6 +55,9 @@ export interface UpdateInfo {
   error: string | null;
   checked: string | null;
   installing: boolean;
+  isDevBuild: boolean;
+  latestIsDev: boolean;
+  switchToStable: boolean;
 }
 
 export interface AppState {
@@ -68,6 +71,7 @@ export interface AppState {
   autostart: boolean;
   reapply: boolean;
   autoUpdate: boolean;
+  devChannel: boolean;
   hookActive: boolean;
   update?: UpdateInfo;
 }

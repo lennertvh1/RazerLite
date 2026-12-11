@@ -371,7 +371,8 @@ namespace RazerLite
                 { "devices", devices }, { "unsupported", _unsupported },
                 { "buttons", btns }, { "sniperDpi", _sniperDpi },
                 { "autostart", GetAutostart() }, { "reapply", _cfg.GetBool("opt.reapply", true) },
-                { "autoUpdate", _cfg.GetBool("opt.autoupdate", true) }, { "hookActive", HookActive() },
+                { "autoUpdate", _cfg.GetBool("opt.autoupdate", true) }, { "devChannel", _cfg.GetBool("opt.devchannel", false) },
+                { "hookActive", HookActive() },
             };
             if (Updater != null) st["update"] = Updater.StateJson();
             return st;
@@ -389,6 +390,14 @@ namespace RazerLite
                     if (body.ContainsKey("autostart")) SetAutostart(ToBool(body["autostart"]));
                     if (body.ContainsKey("reapply")) _cfg.Set("opt.reapply", ToBool(body["reapply"]));
                     if (body.ContainsKey("autoUpdate")) _cfg.Set("opt.autoupdate", ToBool(body["autoUpdate"]));
+                    if (body.ContainsKey("devChannel"))
+                    {
+                        bool on = ToBool(body["devChannel"]);
+                        _cfg.Set("opt.devchannel", on);
+                        _cfg.Save();
+                        if (Updater != null) ThreadPool.QueueUserWorkItem(_ => Updater.CheckNow());
+                        return new ApiResult(true, on ? "Development builds on. Checking for the newest one…" : "Back on stable releases. Checking…");
+                    }
                     _cfg.Save();
                     return new ApiResult(true, "Saved.");
                 case "/api/buttons":
