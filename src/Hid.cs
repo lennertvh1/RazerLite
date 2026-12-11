@@ -90,6 +90,17 @@ namespace RazerLite
     internal class HidInfo
     {
         public string Path;
+
+        /// <summary>Bluetooth HID shows up with the HID service UUID (classic 0x1124, BLE 0x1812) or a BTH enumerator in its path.</summary>
+        public bool IsBluetooth
+        {
+            get
+            {
+                string p = (Path ?? "").ToLowerInvariant();
+                return p.Contains("{00001124-0000-1000-8000-00805f9b34fb}") || p.Contains("{00001812-0000-1000-8000-00805f9b34fb}")
+                    || p.Contains("bthenum") || p.Contains("bthledevice") || p.Contains("vid&02") || p.Contains("vid&01");
+            }
+        }
         public ushort Vid;
         public ushort Pid;
         public int FeatureLength;
@@ -133,8 +144,12 @@ namespace RazerLite
                     }
                     finally { Marshal.FreeHGlobal(buf); }
                     if (path == null) continue;
-                    // Quick VID filter on the path before opening the device
-                    if (path.IndexOf(string.Format("vid_{0:x4}", vid), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    // Quick VID filter on the path before opening the device. USB paths say "vid_1532",
+                    // Bluetooth paths "vid&021532" (classic) or "vid&011532"; the attributes check below is the real test.
+                    string v4 = vid.ToString("x4");
+                    if (path.IndexOf("vid_" + v4, StringComparison.OrdinalIgnoreCase) < 0 &&
+                        path.IndexOf("vid&02" + v4, StringComparison.OrdinalIgnoreCase) < 0 &&
+                        path.IndexOf("vid&01" + v4, StringComparison.OrdinalIgnoreCase) < 0) continue;
 
                     using (var h = Open(path))
                     {

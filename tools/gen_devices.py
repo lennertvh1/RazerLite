@@ -168,6 +168,18 @@ def steps_for(fn_body, pid):
 
 
 # ---------------------------------------------------------------- daemon metadata
+# Razer wireless from before HyperSpeed (2019) used plain 2.4 GHz receivers.
+LEGACY_24GHZ = ('Razer Mamba 2012', 'Razer Mamba Chroma', 'Razer Naga Epic Chroma', 'Razer Lancehead', 'Razer Mamba Wireless', 'Razer Atheris')
+
+def link_type(full):
+    """How this USB product ID connects: wired, bluetooth, hyperpolling, hyperspeed or 2.4ghz."""
+    if '(Bluetooth)' in full: return 'bluetooth'
+    if 'HyperPolling' in full: return 'hyperpolling'
+    if '(Wired)' in full: return 'wired'
+    if re.search(r'\((Wireless|Receiver)\)|Wireless|HyperSpeed|Receiver', full):
+        return '2.4ghz' if full.startswith(LEGACY_24GHZ) else 'hyperspeed'
+    return None
+
 def daemon_devices():
     out = {}
     for fname, dtype in [('mouse.py', 'mouse'), ('keyboards.py', 'keyboard'), ('accessory.py', 'accessory'),
@@ -204,7 +216,7 @@ def daemon_devices():
             conn = re.search(r'\((Wired|Wireless|Receiver)[^)]*\)', c['name'])
             out.setdefault(pid, {
                 'name': name, 'fullName': c['name'], 'type': dtype,
-                'connection': conn.group(1) if conn else None,
+                'connection': conn.group(1) if conn else None, 'link': link_type(c['name']),
                 'dpiMax': get(cn, 'DPI_MAX'), 'pollRates': get(cn, 'POLL_RATES'),
                 'waveDirs': get(cn, 'WAVE_DIRS'), 'methods': get(cn, 'METHODS') or [],
             })
@@ -254,7 +266,7 @@ for drv, base in DRIVERS.items():
         md = meta.get(pid, {})
         devices.append({'pid': pid, 'driver': drv, 'name': md.get('name') or next((n for n, v in PIDS.items() if v == pid and n.startswith('USB_DEVICE_ID_RAZER_')), hex(pid)).replace('USB_DEVICE_ID_', '').replace('_', ' ').title(),
                         'type': md.get('type') or {'mouse': 'mouse', 'kbd': 'keyboard', 'accessory': 'accessory'}[drv],
-                        'connection': md.get('connection'), 'dpiMax': md.get('dpiMax'), 'pollRates': md.get('pollRates'),
+                        'connection': md.get('connection'), 'link': md.get('link'), 'dpiMax': md.get('dpiMax'), 'pollRates': md.get('pollRates'),
                         'waveDirs': md.get('waveDirs'), 'features': feats})
 
 # Headsets live in a separate driver with a different protocol; list them so the UI can say so.

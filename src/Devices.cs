@@ -21,7 +21,7 @@ namespace RazerLite
     internal class DeviceSpec
     {
         public int Pid;
-        public string Name, Type, Driver, Connection, Unsupported;
+        public string Name, Type, Driver, Connection, Link, Unsupported;
         public int DpiMax;
         public int[] PollRates;
         public int[] WaveDirs;
@@ -81,6 +81,7 @@ namespace RazerLite
                     Type = (string)d["type"],
                     Driver = (string)d["driver"],
                     Connection = d.ContainsKey("connection") ? d["connection"] as string : null,
+                    Link = d.ContainsKey("link") ? d["link"] as string : null,
                     Unsupported = d.ContainsKey("unsupported") ? d["unsupported"] as string : null,
                     DpiMax = d.ContainsKey("dpiMax") && d["dpiMax"] != null ? Convert.ToInt32(d["dpiMax"]) : 0,
                     PollRates = Ints(d, "pollRates"),
@@ -181,14 +182,20 @@ namespace RazerLite
         public byte LastStatus { get; private set; }
         public bool Broken { get; private set; }
 
-        public string Connection
+        public string Connection { get { return Describe(Spec, Info.IsBluetooth); } }
+
+        /// <summary>"Wired", "Wireless · HyperSpeed", "Wireless · Bluetooth", ... for the UI.</summary>
+        public static string Describe(DeviceSpec spec, bool bluetooth)
         {
-            get
+            if (bluetooth || spec.Link == "bluetooth") return "Wireless · Bluetooth";
+            switch (spec.Link)
             {
-                if (Spec.Connection == "Wireless" || Spec.Connection == "Receiver") return "Wireless";
-                if (Spec.Connection == "Wired") return "Wired";
-                return "USB";
+                case "wired": return "Wired";
+                case "hyperspeed": return "Wireless · HyperSpeed";
+                case "hyperpolling": return "Wireless · HyperPolling";
+                case "2.4ghz": return "Wireless · 2.4 GHz";
             }
+            return spec.Type == "mouse" || spec.Type == "keyboard" ? "Wired" : "USB";
         }
 
         public RazerDevice(HidInfo info, DeviceSpec spec, SafeFileHandle h) { Info = info; Spec = spec; _h = h; }

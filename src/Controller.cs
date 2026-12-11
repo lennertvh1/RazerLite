@@ -158,7 +158,7 @@ namespace RazerLite
                 // The same mouse can show up twice (cable + dongle). Keep the one that answers, prefer wired.
                 foreach (var g in devs.GroupBy(d => d.Spec.Name))
                 {
-                    var ordered = g.Select(d => new { d, ok = d.Probe() }).OrderByDescending(x => x.ok).ThenBy(x => x.d.Connection == "Wired" ? 0 : 1).ToList();
+                    var ordered = g.Select(d => new { d, ok = d.Probe() }).OrderByDescending(x => x.ok).ThenBy(x => x.d.Connection == "Wired" ? 0 : x.d.Connection.EndsWith("Bluetooth") ? 2 : 1).ToList();
                     var keep = ordered[0];
                     foreach (var x in ordered.Skip(1)) x.d.Dispose();
                     var slot = new Slot { Dev = keep.d, Responsive = keep.ok, Zones = Lighting.Zones(keep.d.Spec) };

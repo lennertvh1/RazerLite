@@ -4,6 +4,8 @@
 
 - Devices in the sidebar are cards again, with the battery bar and a clear Charging indicator.
 - Buttons moved under the mouse, next to Performance and Power.
+- The connection now says which kind of wireless: HyperSpeed, HyperPolling, Bluetooth or (older models) 2.4 GHz.
+- Razer devices connected over Bluetooth are found (their Windows device path looks different from USB).
 - New "Development builds" switch under Settings → Updates (with a warning first): get builds from the dev branch before they're released. Turning it off offers the latest stable release again.
 
 ## 2.1.0

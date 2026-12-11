@@ -30,7 +30,7 @@ namespace RazerLite
 
         public string Key { get { return "DEMO" + _spec.Pid.ToString("X4"); } }
         public DeviceSpec Spec { get { return _spec; } }
-        public string Connection { get { return _spec.Type == "mouse" ? "Wireless" : "USB"; } }
+        public string Connection { get { return RazerDevice.Describe(_spec, false); } }
         public bool Broken { get { return false; } }
         public string StatusText { get { return "OK"; } }
         public bool Probe() { return true; }
