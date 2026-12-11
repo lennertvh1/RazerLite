@@ -1,6 +1,11 @@
 # Changelog
 
-## 2.1.1
+## 2.2.0
+
+- **New: RazerLite for Windows, macOS and Linux.** A new app (Tauri + Rust) with installers: a setup for Windows, a .dmg for macOS, and .deb, .rpm and AppImage packages for Linux. Same interface, same settings file.
+- The new app compiles OpenRazer's own protocol code (razerchromacommon.c) instead of a translation, so every device gets exactly the commands the Linux driver sends.
+- Linux packages install a udev rule so RazerLite can talk to Razer devices without root.
+- Not in the new app yet: button remapping and the updater (they're next). The classic Windows exe keeps both.
 
 - Devices in the sidebar are cards again, with the battery bar and a clear Charging indicator.
 - Buttons moved under the mouse, next to Performance and Power.

@@ -72,6 +72,7 @@ export interface AppState {
   reapply: boolean;
   autoUpdate: boolean;
   devChannel: boolean;
+  platform?: 'windows' | 'macos' | 'linux';
   hookActive: boolean;
   update?: UpdateInfo;
 }
@@ -82,16 +83,29 @@ export interface ApiResult {
   state?: AppState;
 }
 
-// The tray app opens this page as http://127.0.0.1:<port>/#t=<token>.
+import {invoke, isTauri} from '@tauri-apps/api/core';
+
+// Two hosts run this UI:
+//  * the Tauri app (Windows, macOS, Linux): calls the Rust engine through `invoke`
+//  * the classic Windows exe: serves it at http://127.0.0.1:<port>/#t=<token>
+const inTauri = isTauri();
 const token = new URLSearchParams(window.location.hash.slice(1)).get('t') ?? '';
 
 export async function getState(): Promise<AppState> {
+  if (inTauri) return invoke<AppState>('api', {path: 'state', body: {}});
   const r = await fetch('/api/state', {headers: {'X-Token': token}});
   if (!r.ok) throw new Error(r.status === 401 ? 'Session expired. Reopen RazerLite from the tray.' : `HTTP ${r.status}`);
   return r.json();
 }
 
 export async function post(path: string, body: object = {}): Promise<ApiResult> {
+  if (inTauri) {
+    try {
+      return await invoke<ApiResult>('api', {path, body});
+    } catch (e) {
+      return {ok: false, message: String(e)};
+    }
+  }
   try {
     const r = await fetch(`/api/${path}`, {
       method: 'POST',

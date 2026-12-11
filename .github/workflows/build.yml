@@ -1,11 +1,11 @@
 name: Build
 
-# Every push builds and self-tests the exe on Windows.
-#  * main: build only.
-#  * dev:  also publishes a prerelease "vX.Y.Z-dev.N" (N = run number) for the in-app
-#          "Development builds" channel.
-#  * Stable releases: push a tag like v2.1.0, or run this workflow manually with
-#    "release" set to the version number.
+# Every push builds and tests everything:
+#  * classic: the single-file Windows exe (C#, .NET Framework)
+#  * app:     the cross-platform app (Tauri + Rust) with installers for Windows, macOS and Linux
+# Publishing:
+#  * dev branch: a prerelease "vX.Y.Z-dev.N" (N = run number) for the in-app "Development builds" channel
+#  * stable: push a tag like v2.2.0, or run this workflow manually with "release" set to the version
 on:
   push:
     branches: [main, dev]
@@ -14,22 +14,23 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: 'Version to release, e.g. 2.1.0 (leave empty to only build)'
+        description: 'Version to release, e.g. 2.2.0 (leave empty to only build)'
         required: false
         default: ''
 
 permissions:
   contents: write
 
+env:
+  RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.release != '' && format('v{0}', inputs.release) || '') }}
+  IS_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+
 jobs:
-  build:
+  classic:
+    name: Classic Windows exe
     runs-on: windows-latest
-    env:
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.release != '' && format('v{0}', inputs.release) || '') }}
-      IS_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -42,13 +43,8 @@ jobs:
         run: |
           $file = 'src/Program.cs'
           $src = Get-Content $file -Raw
-          $m = [regex]::Match($src, 'AssemblyVersion\("(\d+)\.(\d+)\.(\d+)\.0"\)')
-          if (-not $m.Success) { throw 'AssemblyVersion X.Y.Z.0 not found in src/Program.cs' }
-          $base = "$($m.Groups[1].Value).$($m.Groups[2].Value).$($m.Groups[3].Value)"
-          $run = '${{ github.run_number }}'
-          Set-Content $file ($src -replace 'AssemblyVersion\("\d+\.\d+\.\d+\.0"\)', "AssemblyVersion(""$base.$run"")") -NoNewline
-          "DEV_TAG=v$base-dev.$run" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VERSION=$base-dev.$run" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $src = $src -replace 'AssemblyVersion\("(\d+\.\d+\.\d+)\.0"\)', "AssemblyVersion(""`$1.${{ github.run_number }}"")"
+          Set-Content $file $src -NoNewline
 
       - name: Build UI
         working-directory: web
@@ -63,62 +59,126 @@ jobs:
           copy /y web\dist\index.html build\index.html
           "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /nowarn:649 /win32icon:app.ico /out:build\RazerLite.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Core.dll /resource:build\index.html,RazerLite.index.html /resource:src\devices.json,RazerLite.devices.json src\*.cs
 
-      - name: Self-test (builds every protocol step of every device)
+      - name: Self-test (every protocol step of every device)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath build\RazerLite.exe -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
 
-      - name: Check version matches tag
-        if: env.RELEASE_TAG != ''
-        shell: pwsh
-        run: |
-          $tag = $env:RELEASE_TAG.TrimStart('v')
-          $exe = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion
-          if ($exe -ne "$tag.0") { throw "Tag $tag doesn't match exe version $exe (update AssemblyVersion in src/Program.cs)" }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: classic
+          path: build/RazerLite.exe
 
-      - name: Package
-        shell: pwsh
+  app:
+    name: App (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: ''
+          - name: macOS
+            os: macos-latest
+            args: '--target universal-apple-darwin'
+          - name: Linux
+            os: ubuntu-22.04
+            args: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Linux packages
+        if: matrix.name == 'Linux'
         run: |
-          if (-not $env:VERSION) {
-            $env:VERSION = (Get-Item build\RazerLite.exe).VersionInfo.FileVersion -replace '\.0$',''
-            "VERSION=$env:VERSION" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }
-          New-Item -ItemType Directory -Force dist\RazerLite | Out-Null
-          Copy-Item build\RazerLite.exe dist\RazerLite\
-          Copy-Item README.md, LICENSE dist\RazerLite\
-          Compress-Archive -Path dist\RazerLite -DestinationPath "dist\RazerLite-$env:VERSION.zip" -Force
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libxdo-dev patchelf
+
+      - name: Development build number
+        if: env.IS_DEV == 'true'
+        shell: bash
+        run: echo "RAZERLITE_BUILD=${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: |
+          npm ci
+          npm --prefix web ci
+
+      - name: Test (every protocol step of every device, through the compiled OpenRazer C code)
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Build installers
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} out/ \;
+          if [ -d src-tauri/target/universal-apple-darwin/release/bundle/macos/RazerLite.app ]; then
+            tar -C src-tauri/target/universal-apple-darwin/release/bundle/macos -czf out/RazerLite-macos.app.tar.gz RazerLite.app
+          fi
+          ls -la out
 
       - uses: actions/upload-artifact@v5
         with:
-          name: RazerLite-${{ env.VERSION }}
-          path: build/RazerLite.exe
+          name: app-${{ matrix.name }}
+          path: out/*
 
-      - name: Release notes
-        if: env.RELEASE_TAG != '' || env.DEV_TAG != ''
-        shell: pwsh
+  publish:
+    name: Publish
+    needs: [classic, app]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/dev') || startsWith(github.ref, 'refs/tags/v') || inputs.release != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Version and notes
+        shell: bash
         env:
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if ($env:DEV_TAG) {
-            $notes = "Development build from the dev branch ($('${{ github.sha }}'.Substring(0,7))). Not tested on real hardware yet.`n`n$env:COMMIT_MESSAGE"
-          } else {
-            $text = Get-Content CHANGELOG.md -Raw
-            $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($env:VERSION))\b.*?\r?\n(.*?)(?=^## |\z)")
-            $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "RazerLite $env:VERSION" }
-          }
-          Set-Content -Path notes.md -Value $notes
+          base=$(grep -oP '"version":\s*"\K[0-9.]+' src-tauri/tauri.conf.json | head -1)
+          classic=$(grep -oP 'AssemblyVersion\("\K[0-9]+\.[0-9]+\.[0-9]+' src/Program.cs)
+          if [ "$IS_DEV" = "true" ]; then
+            tag="v$base-dev.${{ github.run_number }}"
+            printf 'Development build from the dev branch (%s). Not tested on real hardware yet.\n\n%s\n' "${GITHUB_SHA::7}" "$COMMIT_MESSAGE" > notes.md
+            echo "PRERELEASE=--prerelease" >> "$GITHUB_ENV"
+          else
+            tag="$RELEASE_TAG"
+            v="${tag#v}"
+            [ "$v" = "$base" ] || { echo "Tag $v doesn't match src-tauri/tauri.conf.json ($base)"; exit 1; }
+            [ "$v" = "$classic" ] || { echo "Tag $v doesn't match src/Program.cs ($classic)"; exit 1; }
+            awk -v v="$v" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+            [ -s notes.md ] || echo "RazerLite $v" > notes.md
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          ls -la artifacts
 
-      - name: Publish release
-        if: env.RELEASE_TAG != ''
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: gh release create "$env:RELEASE_TAG" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --target "${{ github.sha }}" --title "RazerLite $env:VERSION" --notes-file notes.md
-
-      - name: Publish development build
-        if: env.DEV_TAG != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: gh release create "$env:DEV_TAG" build\RazerLite.exe "dist\RazerLite-$env:VERSION.zip" --target "${{ github.sha }}" --prerelease --title "RazerLite $env:VERSION (development build)" --notes-file notes.md
+        run: gh release create "$TAG" artifacts/* --target "$GITHUB_SHA" --title "RazerLite ${TAG#v}$([ "$IS_DEV" = "true" ] && echo ' (development build)')" --notes-file notes.md $PRERELEASE

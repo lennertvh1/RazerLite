@@ -1,6 +1,6 @@
 {
   "name": "razerlite-ui",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "RazerLite UI (React + Astryx), bundled into the exe",
   "scripts": {
     "build": "tsc -p . && vite build",
@@ -11,6 +11,7 @@
     "@astryxdesign/core": "0.7.23",
     "@astryxdesign/theme-neutral": "0.7.23",
     "@stylexjs/stylex": "0.19.2",
+    "@tauri-apps/api": "^2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

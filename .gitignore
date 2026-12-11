@@ -5,3 +5,5 @@ dist/
 v1/
 *.exe
 *.zip
+src-tauri/target/
+src-tauri/gen/
