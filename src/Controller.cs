@@ -258,9 +258,13 @@ namespace RazerLite
                 var ps = PathSet();
                 if (ps != _lastPathSet || _slots.Any(s => s.Dev.Broken) || _others.Any(o => o.Broken)) { Discover(); return; }
             }
-            // Headsets sleep and wake; check them every ~15 s (battery included).
-            if (_tick % 5 == 0)
-                foreach (var o in _others.Where(o => o.Type == "headset")) { try { o.Refresh(); } catch (Exception ex) { Log.Write(o.Name + ": " + ex.Message); } }
+            // Headsets: every 3 s while off (so turning one on shows up right away), every ~15 s once connected.
+            foreach (var o in _others.Where(o => o.Type == "headset" && (!o.Responsive || _tick % 5 == 0)))
+            {
+                bool was = o.Responsive;
+                try { o.Refresh(); } catch (Exception ex) { Log.Write(o.Name + ": " + ex.Message); }
+                if (o.Responsive != was) { Log.Write(o.Name + (o.Responsive ? " connected" : " disconnected")); UpdateTray(); }
+            }
             foreach (var s in _slots)
             {
                 if (!s.Responsive)

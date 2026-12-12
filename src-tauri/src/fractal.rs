@@ -151,7 +151,7 @@ impl ScapeDev {
         let on = value.as_bool().unwrap_or(n != 0);
         let ok = match setting {
             "eq" => {
-                let slot = n.clamp(0, 2) as u8;
+                let slot = n.clamp(1, 3) as u8; // the headset numbers its presets 1..3
                 let ok = self.cmd(&[EQ, SELECT_EQ_MODE, slot]).is_some();
                 if ok {
                     self.state.eq_slot = slot;
@@ -179,7 +179,7 @@ impl ScapeDev {
             return (false, "The headset didn't answer.".into());
         }
         let msg = match setting {
-            "eq" => format!("EQ preset {}.", n.clamp(0, 2) + 1),
+            "eq" => format!("EQ preset {}.", n.clamp(1, 3)),
             "noiseCancelling" => format!("Mic noise cancelling {}.", if on { "on" } else { "off" }),
             "light" => format!("Lighting {}.", if on { "on" } else { "off" }),
             _ => format!("Sidetone {}%.", level_from_code(self.state.sidetone_code)),
@@ -224,7 +224,7 @@ impl DemoScape {
         let mut st = [0u8; 41];
         st[3] = 0; // boom mic attached
         st[4] = 1; // not muted
-        st[5] = 0; // EQ slot 1
+        st[5] = 1; // EQ slot 1
         st[6] = 1; // light on
         st[14] = 82; // battery %
         st[15] = 1;
@@ -310,5 +310,8 @@ mod tests {
         assert_eq!(s.state.sidetone_code, 0);
         s.refresh();
         assert_eq!(s.state.eq_slot, 2);
+        assert!(s.set("eq", &json!(3)).0);
+        s.refresh();
+        assert_eq!(s.state.eq_slot, 3);
     }
 }

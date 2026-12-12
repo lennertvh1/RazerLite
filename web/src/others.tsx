@@ -214,7 +214,6 @@ function ViaControlRow({
 
 // ---------------------------------------------------------------- Fractal Scape
 
-const EQ_NAMES = ['Balanced', 'Clarity', 'Depth'];
 
 export function HeadsetAudioPage({device, run}: {device: Device; run: Run}) {
   const h = device.headset!;
@@ -228,10 +227,10 @@ export function HeadsetAudioPage({device, run}: {device: Device; run: Run}) {
       <PageHeader device={device} title="Audio" description="Settings are stored in the headset. Custom EQ curves and lighting effects stay in Fractal's Adjust app." />
       {!h.connected && <Banner status="info" title="Headset not connected" description="The dongle is plugged in, but the headset is off or out of range. Turn it on to change settings." />}
 
-      <Section title="Equalizer" description="Picks one of the three EQ presets stored in the headset.">
+      <Section title="Equalizer" description="Picks one of the three EQ presets stored in the headset, numbered like the lights on the headset. What each preset sounds like is set in Adjust.">
         <SegmentedControl label="EQ preset" value={String(h.eqSlot)} isDisabled={disabled} onChange={v => set('eq', Number(v))}>
-          {EQ_NAMES.map((n, i) => (
-            <SegmentedControlItem key={n} value={String(i)} label={`${i + 1} · ${n}`} />
+          {[1, 2, 3].map(n => (
+            <SegmentedControlItem key={n} value={String(n)} label={`Preset ${n}`} />
           ))}
         </SegmentedControl>
       </Section>

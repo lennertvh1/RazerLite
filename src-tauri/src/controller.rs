@@ -374,6 +374,20 @@ impl Controller {
 
     fn discover_others(&mut self, api: &hidapi::HidApi) {
         let mut seen_scape = false;
+        // Keychrons without a VIA connection: say why instead of silently skipping them.
+        let kc: Vec<_> = api.device_list().filter(|d| d.vendor_id() == via::KEYCHRON_VID).collect();
+        let mut pids: Vec<u16> = kc.iter().map(|d| d.product_id()).collect();
+        pids.sort();
+        pids.dedup();
+        for pid in pids {
+            let has_raw = kc.iter().any(|d| d.product_id() == pid && d.usage_page() == via::RAW_USAGE_PAGE && d.usage() == via::RAW_USAGE);
+            if !has_raw {
+                let name = kc.iter().find(|d| d.product_id() == pid).and_then(|d| d.product_string()).unwrap_or("Keychron keyboard");
+                self.unsupported.push(format!(
+                    "{name} (3434:{pid:04X}) · no VIA connection: connect the keyboard with its USB cable (VIA doesn't work over Bluetooth), or update it to Keychron's QMK firmware"
+                ));
+            }
+        }
         for d in api.device_list() {
             let path = d.path().to_string_lossy().into_owned();
             if d.vendor_id() == via::KEYCHRON_VID && d.usage_page() == via::RAW_USAGE_PAGE && d.usage() == via::RAW_USAGE {
@@ -390,10 +404,10 @@ impl Controller {
                         Err(e) => settings::log(&format!("keychron open failed: {e}")),
                     },
                     None => self.unsupported.push(format!(
-                        "{} (3434:{:04X}) · no VIA definition for this model yet",
+                        "{} (3434:{:04X})",
                         d.product_string().unwrap_or("Keychron keyboard"),
                         d.product_id()
-                    )),
+                    ) + " · this model (or its wireless receiver) isn't in the VIA list yet; connect the keyboard itself with its USB cable"),
                 }
             }
             if d.vendor_id() == fractal::FRACTAL_VID
@@ -477,9 +491,13 @@ impl Controller {
             self.slots[i] = s;
         }
         for o in self.others.iter_mut() {
-            // Headsets go to sleep and wake up; check every ~15 s, battery included.
-            if matches!(o.dev, OtherDev::Scape(_)) && self.tick % 5 == 0 {
+            // Headsets: every 3 s while off (so turning one on shows up right away), every ~15 s once connected.
+            if matches!(o.dev, OtherDev::Scape(_)) && (!o.responsive || self.tick % 5 == 0) {
+                let was = o.responsive;
                 o.refresh();
+                if o.responsive != was {
+                    settings::log(&format!("{} {}", o.name, if o.responsive { "connected" } else { "disconnected" }));
+                }
             }
         }
         if changed || self.tick % 20 == 0 {

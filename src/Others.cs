@@ -390,7 +390,7 @@ namespace RazerLite
             Func<int, int> b = i => i < s.Length ? s[i] : 0;
             BoomMic = b(3) == 0;
             MicMuted = b(4) == 0;
-            EqSlot = b(5);
+            EqSlot = b(5); // 1..3, as the LEDs on the headset show it
             LightOn = b(6) != 0;
             BatteryLevel = b(14);
             SidetoneOn = b(15) == 1;
@@ -431,10 +431,10 @@ namespace RazerLite
             switch (setting)
             {
                 case "eq":
-                    int slot = Math.Max(0, Math.Min(2, n));
+                    int slot = Math.Max(1, Math.Min(3, n)); // the headset numbers its presets 1..3
                     ok = Cmd(Eq, SelectEq, (byte)slot) != null;
                     if (ok) EqSlot = slot;
-                    msg = "EQ preset " + (slot + 1) + ".";
+                    msg = "EQ preset " + slot + ".";
                     break;
                 case "noiseCancelling":
                     ok = Cmd(Headset, Enc, (byte)(on ? 1 : 0)) != null;
@@ -488,13 +488,32 @@ namespace RazerLite
             return prefix + pid.ToString("X4") + "@" + ((uint)path.ToLowerInvariant().GetHashCode()).ToString("X8");
         }
 
+        static string _lastKeychronLog;
+
         public static List<IOtherDevice> Discover(List<string> unsupported)
         {
             var found = new List<IOtherDevice>();
-            foreach (var i in HidEnumerator.List(ViaKeyboard.VID).Where(i => i.UsagePage == ViaKeyboard.UsagePage && i.Usage == ViaKeyboard.UsageId))
+            // Everything that looks like a Keychron, for the log: by vendor id, or by name (older non-QMK models use other ids).
+            var kc = HidEnumerator.List(0).Where(i => i.Vid == ViaKeyboard.VID || (i.Product ?? "").IndexOf("keychron", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            string summary = string.Join("; ", kc.Select(i => (i.Product ?? "?") + " " + i.Vid.ToString("X4") + ":" + i.Pid.ToString("X4") + " page " + i.UsagePage.ToString("X4") + "/" + i.Usage.ToString("X2")).ToArray());
+            if (summary != _lastKeychronLog) { Log.Write("keychron collections: " + (summary.Length > 0 ? summary : "none")); _lastKeychronLog = summary; }
+            foreach (var g in kc.GroupBy(i => ((long)i.Vid << 16) | i.Pid))
+            {
+                var first = g.First();
+                string name = first.Product ?? "Keychron keyboard";
+                string id = first.Vid.ToString("X4") + ":" + first.Pid.ToString("X4");
+                var raw = g.FirstOrDefault(i => i.UsagePage == ViaKeyboard.UsagePage && i.Usage == ViaKeyboard.UsageId);
+                if (first.Vid != ViaKeyboard.VID)
+                    unsupported.Add(name + " (" + id + ") · this firmware isn't QMK/VIA, so its lighting can't be changed from a computer");
+                else if (raw == null)
+                    unsupported.Add(name + " (" + id + ") · no VIA connection: connect the keyboard with its USB cable (VIA doesn't work over Bluetooth), or update it to Keychron's QMK firmware");
+                else if (ViaDef.Find(raw.Vid, raw.Pid) == null)
+                    unsupported.Add(name + " (" + id + ") · this model (or its wireless receiver) isn't in the VIA list yet; connect the keyboard itself with its USB cable");
+            }
+            foreach (var i in kc.Where(i => i.Vid == ViaKeyboard.VID && i.UsagePage == ViaKeyboard.UsagePage && i.Usage == ViaKeyboard.UsageId))
             {
                 var def = ViaDef.Find(i.Vid, i.Pid);
-                if (def == null) { unsupported.Add("Keychron keyboard (3434:" + i.Pid.ToString("X4") + ") · no VIA definition for this model yet"); continue; }
+                if (def == null) continue;
                 try { found.Add(new ViaKeyboard(new HidPipe(i), def, KeyFor("VIA", i.Pid, i.Path))); }
                 catch (Exception ex) { Log.Write("keychron: " + ex.Message); }
             }
@@ -554,7 +573,7 @@ namespace RazerLite
     {
         readonly byte[] _st = new byte[41];
         byte[] _reply;
-        public DemoScape() { _st[4] = 1; _st[6] = 1; _st[14] = 82; _st[15] = 1; _st[16] = 60; _st[19] = 1; }
+        public DemoScape() { _st[5] = 1; _st[4] = 1; _st[6] = 1; _st[14] = 82; _st[15] = 1; _st[16] = 60; _st[19] = 1; }
         public bool Write(byte[] report)
         {
             byte t = report[1], c = report[2];

@@ -50,6 +50,9 @@ namespace RazerLite
             public ushort NumberFeatureDataIndices;
         }
 
+        [DllImport("hid.dll", CharSet = CharSet.Unicode)]
+        public static extern bool HidD_GetProductString(SafeFileHandle h, System.Text.StringBuilder buf, int len);
+
         [DllImport("hid.dll")]
         public static extern void HidD_GetHidGuid(out Guid hidGuid);
 
@@ -106,6 +109,7 @@ namespace RazerLite
         public int FeatureLength;
         public ushort UsagePage;
         public ushort Usage;
+        public string Product;
         public int InputLength;
         public int OutputLength;
     }
@@ -118,6 +122,7 @@ namespace RazerLite
             return NativeHid.CreateFileW(path, 0, 3 /*share read|write*/, IntPtr.Zero, 3 /*OPEN_EXISTING*/, 0, IntPtr.Zero);
         }
 
+        /// <param name="vid">Vendor id, or 0 for every HID device.</param>
         public static List<HidInfo> List(ushort vid)
         {
             var result = new List<HidInfo>();
@@ -149,7 +154,7 @@ namespace RazerLite
                     // Quick VID filter on the path before opening the device. USB paths say "vid_1532",
                     // Bluetooth paths "vid&021532" (classic) or "vid&011532"; the attributes check below is the real test.
                     string v4 = vid.ToString("x4");
-                    if (path.IndexOf("vid_" + v4, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    if (vid != 0 && path.IndexOf("vid_" + v4, StringComparison.OrdinalIgnoreCase) < 0 &&
                         path.IndexOf("vid&02" + v4, StringComparison.OrdinalIgnoreCase) < 0 &&
                         path.IndexOf("vid&01" + v4, StringComparison.OrdinalIgnoreCase) < 0) continue;
 
@@ -158,8 +163,10 @@ namespace RazerLite
                         if (h.IsInvalid) continue;
                         var attr = new NativeHid.HIDD_ATTRIBUTES();
                         attr.Size = Marshal.SizeOf(typeof(NativeHid.HIDD_ATTRIBUTES));
-                        if (!NativeHid.HidD_GetAttributes(h, ref attr) || attr.VendorID != vid) continue;
+                        if (!NativeHid.HidD_GetAttributes(h, ref attr) || (vid != 0 && attr.VendorID != vid)) continue;
                         var info = new HidInfo { Path = path, Vid = attr.VendorID, Pid = attr.ProductID };
+                        var sb = new System.Text.StringBuilder(128);
+                        if (NativeHid.HidD_GetProductString(h, sb, sb.Capacity * 2)) info.Product = sb.ToString();
                         IntPtr pp;
                         if (NativeHid.HidD_GetPreparsedData(h, out pp))
                         {
