@@ -29,6 +29,18 @@ export interface ViaControl {
   value: number | [number, number];
 }
 
+export interface EqBand {
+  type: number;
+  freq: number;
+  gain: number;
+  q: number;
+}
+
+export interface EqPreset {
+  name: string;
+  bands: EqBand[];
+}
+
 export interface HeadsetState {
   connected: boolean;
   eqSlot: number;
@@ -38,6 +50,7 @@ export interface HeadsetState {
   sidetone: number;
   noiseCancelling: boolean;
   viaDongle: boolean;
+  eq?: EqPreset[];
 }
 
 export interface Device {

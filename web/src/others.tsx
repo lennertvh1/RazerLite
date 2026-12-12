@@ -12,6 +12,7 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {Mic, MicOff} from 'lucide-react';
 import type {Device, ViaControl} from './api';
 import {PageHeader, Section, ColorRow, type Run} from './App';
+import {EqEditor} from './eq';
 
 // ---------------------------------------------------------------- VIA helpers
 
@@ -224,15 +225,18 @@ export function HeadsetAudioPage({device, run}: {device: Device; run: Run}) {
 
   return (
     <VStack gap={6}>
-      <PageHeader device={device} title="Audio" description="Settings are stored in the headset. Custom EQ curves and lighting effects stay in Fractal's Adjust app." />
+      <PageHeader device={device} title="Audio" description="Settings are stored in the headset, so they also work without this app running. Lighting effects stay in Fractal's Adjust app." />
       {!h.connected && <Banner status="info" title="Headset not connected" description="The dongle is plugged in, but the headset is off or out of range. Turn it on to change settings." />}
 
-      <Section title="Equalizer" description="Picks one of the three EQ presets stored in the headset, numbered like the lights on the headset. What each preset sounds like is set in Adjust.">
-        <SegmentedControl label="EQ preset" value={String(h.eqSlot)} isDisabled={disabled} onChange={v => set('eq', Number(v))}>
-          {[1, 2, 3].map(n => (
-            <SegmentedControlItem key={n} value={String(n)} label={`Preset ${n}`} />
-          ))}
-        </SegmentedControl>
+      <Section title="Equalizer" description="Picks the preset the headset uses (the lights on the headset show the same number). Edit its curve below: you hear changes right away, and Save stores them in the headset.">
+        <VStack gap={5}>
+          <SegmentedControl label="EQ preset" value={String(h.eqSlot)} isDisabled={disabled} onChange={v => set('eq', Number(v))}>
+            {[1, 2, 3].map(n => (
+              <SegmentedControlItem key={n} value={String(n)} label={h.eq?.[n - 1] ? `${n} · ${h.eq[n - 1].name}` : `Preset ${n}`} />
+            ))}
+          </SegmentedControl>
+          <EqEditor slot={h.eqSlot >= 1 && h.eqSlot <= 3 ? h.eqSlot : 1} preset={h.eq?.[(h.eqSlot >= 1 && h.eqSlot <= 3 ? h.eqSlot : 1) - 1]} disabled={disabled} deviceKey={device.key} run={run} />
+        </VStack>
       </Section>
 
       <Section

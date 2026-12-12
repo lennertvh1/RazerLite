@@ -95,6 +95,18 @@ namespace RazerLite
                 check(hs.Handle("/api/headset", new Dictionary<string, object> { { "setting", "eq" }, { "value", 2 } }).Ok, "eq");
                 hs.Refresh();
                 check(hs.EqSlot == 2, "eq round trip");
+                check(hs.Eq.Count == 3 && hs.Eq[0].Name == "Balance" && hs.Eq[1].Name == "Clarity" && hs.Eq[0].Bands.Count == 3, "EQ presets read");
+                var mine = new System.Collections.ArrayList
+                {
+                    new Dictionary<string, object> { { "type", 0 }, { "freq", 1000 }, { "gain", 5.5 }, { "q", 1.4 } },
+                    new Dictionary<string, object> { { "type", 4 }, { "freq", 40 }, { "gain", 0 }, { "q", 0.7 } },
+                };
+                var save = hs.Handle("/api/headset", new Dictionary<string, object> { { "setting", "eqBands" }, { "value", new Dictionary<string, object> { { "slot", 2 }, { "name", "Mine" }, { "bands", mine }, { "save", true } } } });
+                hs.Eq.Clear();
+                hs.Refresh();
+                check(save.Ok && hs.Eq[1].Name == "Mine" && hs.Eq[1].Bands.Count == 2 && hs.Eq[1].Bands[0].Gain == 5.5 && hs.Eq[1].Bands[1].Type == 4, "EQ save round trip");
+                var flat = Biquad.Coefs(new EqBand { Type = 0, Freq = 1000, Gain = 0, Q = 0.7 }, 48000);
+                check(Math.Abs(flat[0] - 1) < 1e-9 && Math.Abs(flat[1] - flat[3]) < 1e-9, "flat biquad");
             }
             Console.WriteLine("Keychron/Fractal: " + defs + " VIA definitions, " + (errors.Count == 0 ? "protocol OK" : string.Join("; ", errors.ToArray())));
             return errors.Count;

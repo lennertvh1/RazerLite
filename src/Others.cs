@@ -324,14 +324,65 @@ namespace RazerLite
 
     // ================================================================ Fractal Design Scape
 
+    internal class EqBand
+    {
+        public int Type; public double Freq, Gain, Q;
+        public Dictionary<string, object> Json() { return new Dictionary<string, object> { { "type", Type }, { "freq", Freq }, { "gain", Gain }, { "q", Q } }; }
+        public EqBand Clamp()
+        {
+            return new EqBand { Type = Math.Max(0, Math.Min(6, Type)), Freq = Math.Round(Math.Max(20, Math.Min(20000, Freq))), Gain = Math.Max(-12, Math.Min(12, Gain)), Q = Math.Max(0.1, Math.Min(10, Q)) };
+        }
+    }
+
+    internal class EqPreset
+    {
+        public string Name;
+        public List<EqBand> Bands = new List<EqBand>();
+    }
+
+    internal static class Biquad
+    {
+        public const int Peak = 0, LowShelf = 1, HighShelf = 2, LowPass = 3, HighPass = 4, Notch = 5, BandPass = 6;
+
+        /// <summary>RBJ cookbook, normalised: b0, b1, b2, a1, a2. Same formulas as Adjust Pro.</summary>
+        public static double[] Coefs(EqBand b, double fs)
+        {
+            double w0 = 2 * Math.PI * b.Freq / fs, sn = Math.Sin(w0), cs = Math.Cos(w0), alpha = sn / (2 * Math.Max(0.01, b.Q));
+            double A = Math.Pow(10, b.Gain / 40), sa = Math.Sqrt(A), d;
+            switch (b.Type)
+            {
+                case BandPass: d = 1 + alpha; return new[] { sn / 2 / d, 0, -sn / 2 / d, -2 * cs / d, (1 - alpha) / d };
+                case HighPass: d = 1 + alpha; return new[] { (1 + cs) / 2 / d, -(1 + cs) / d, (1 + cs) / 2 / d, -2 * cs / d, (1 - alpha) / d };
+                case LowPass: d = 1 + alpha; return new[] { (1 - cs) / 2 / d, (1 - cs) / d, (1 - cs) / 2 / d, -2 * cs / d, (1 - alpha) / d };
+                case Notch: d = 1 + alpha; return new[] { 1 / d, -2 * cs / d, 1 / d, -2 * cs / d, (1 - alpha) / d };
+                case LowShelf:
+                    d = A + 1 + (A - 1) * cs + 2 * sa * alpha;
+                    return new[] { A * (A + 1 - (A - 1) * cs + 2 * sa * alpha) / d, 2 * A * (A - 1 - (A + 1) * cs) / d, A * (A + 1 - (A - 1) * cs - 2 * sa * alpha) / d,
+                                   -2 * (A - 1 + (A + 1) * cs) / d, (A + 1 + (A - 1) * cs - 2 * sa * alpha) / d };
+                case HighShelf:
+                    d = 1 + A - (A - 1) * cs + 2 * sa * alpha;
+                    return new[] { A * (A + 1 + (A - 1) * cs + 2 * sa * alpha) / d, -2 * A * (A - 1 + (A + 1) * cs) / d, A * (A + 1 + (A - 1) * cs - 2 * sa * alpha) / d,
+                                   2 * (A - 1 - (A + 1) * cs) / d, (1 + A - (A - 1) * cs - 2 * sa * alpha) / d };
+                default:
+                    d = 1 + alpha / A;
+                    return new[] { (1 + alpha * A) / d, -2 * cs / d, (1 - alpha * A) / d, -2 * cs / d, (1 - alpha / A) / d };
+            }
+        }
+    }
+
     internal class ScapeHeadset : IOtherDevice
     {
         public const int VID = 0x36BC, HeadsetPid = 0x2001, DonglePid = 0x0001;
         public const int UsagePage = 0xFF00, UsageId = 0x01;
         const byte ReportId = 2;
-        const byte Headset = 241, Dongle = 17, Eq = 167, Effect = 164;
+        const byte Headset = 241, Dongle = 17, Eq_ = 167, Effect = 164;
         const byte GetFw = 1, GetState = 33, SideTone = 52, Enc = 54, SelectEq = 7, SelectEffectSlot = 4;
         const byte StUp = 2, StDown = 3;
+        const byte SetEqSettings = 1, SetEqCoef = 2, CommitEq = 3, GetEqSettings = 4, CommitLive = 1, CommitSave = 2, AllRates = 7;
+        public const int MaxBands = 5;
+        static readonly int[] RateIds = { 1, 2, 4 };
+        static readonly double[] Rates = { 44000, 48000, 96000 };
+        public List<EqPreset> Eq = new List<EqPreset>();
         const int StMaxSteps = 50;
 
         readonly IReportPipe _p;
@@ -405,6 +456,88 @@ namespace RazerLite
                     if (chars.Length > 0) _fw = new string(chars);
                 }
             }
+            if (Eq.Count == 0) ReadEq();
+        }
+
+        /// <summary>Reads presets 1..3. Presets 2 and 3 that were never changed live in factory slots 4 and 5.</summary>
+        public void ReadEq()
+        {
+            var list = new List<EqPreset>();
+            for (byte slot = 1; slot <= 3; slot++)
+            {
+                var d = Cmd(Eq_, GetEqSettings, slot, 0);
+                if (d == null) return;
+                string name = null;
+                if (slot != 1 && (d.Length < 4 || d[3] == 0))
+                {
+                    d = Cmd(Eq_, GetEqSettings, (byte)(slot + 2), 0);
+                    if (d == null) return;
+                    name = slot == 2 ? "Clarity" : "Depth";
+                }
+                if (name == null)
+                {
+                    var m = Cmd(Eq_, GetEqSettings, slot, 1);
+                    if (m != null && m.Length > 4 && m[3] > 0)
+                        name = new string(m.Skip(4).Take(m[3]).Where(c => c >= 32 && c < 127).Select(c => (char)c).ToArray());
+                }
+                list.Add(new EqPreset { Name = string.IsNullOrEmpty(name) ? "Preset " + slot : name, Bands = ParseBands(d) });
+            }
+            Eq = list;
+        }
+
+        static List<EqBand> ParseBands(byte[] d)
+        {
+            var bands = new List<EqBand>();
+            for (int l = 0; l < MaxBands; l++)
+            {
+                int b = 3 + 12 * l;
+                if (d.Length < b + 12 || d[b] == 0) continue;
+                int freq = d[b + 2] | (d[b + 3] << 8);
+                if (freq > 20000) continue;
+                bands.Add(new EqBand { Type = d[b + 1], Freq = freq, Gain = Math.Round(BitConverter.ToSingle(d, b + 4), 1), Q = Math.Round(BitConverter.ToSingle(d, b + 8), 2) });
+            }
+            return bands;
+        }
+
+        /// <summary>Sends a preset: settings, coefficients for each sample rate, then a commit (save, or live preview).</summary>
+        public bool WriteEq(byte slot, string name, List<EqBand> input, bool save)
+        {
+            var bands = input.Take(MaxBands).Select(b => b.Clamp()).ToList();
+            if (bands.Count == 0) bands.Add(new EqBand { Type = Biquad.Peak, Freq = 1000, Gain = 0, Q = 0.7 }); // flat
+            var settings = new List<byte> { Eq_, SetEqSettings, (byte)((slot << 4) | AllRates) };
+            for (int i = 0; i < MaxBands; i++)
+            {
+                if (i < bands.Count)
+                {
+                    var b = bands[i];
+                    int f = (int)b.Freq;
+                    settings.AddRange(new byte[] { 1, (byte)b.Type, (byte)f, (byte)(f >> 8) });
+                    settings.AddRange(BitConverter.GetBytes((float)b.Gain));
+                    settings.AddRange(BitConverter.GetBytes((float)b.Q));
+                }
+                else
+                {
+                    settings.AddRange(new byte[] { 0, Biquad.Peak, 32, 0 });
+                    settings.AddRange(BitConverter.GetBytes(0f));
+                    settings.AddRange(BitConverter.GetBytes(0.5f));
+                }
+            }
+            if (Cmd(settings.ToArray()) == null) return false;
+            for (int i = 0; i < bands.Count; i++)
+                for (int r = 0; r < Rates.Length; r++)
+                {
+                    var p = new List<byte> { Eq_, SetEqCoef, slot, (byte)RateIds[r], (byte)i };
+                    foreach (var v in Biquad.Coefs(bands[i], Rates[r])) p.AddRange(BitConverter.GetBytes((float)v));
+                    if (Cmd(p.ToArray()) == null) return false;
+                }
+            name = new string((name ?? "Custom").Where(c => c >= 32 && c < 127).Take(24).ToArray());
+            var commit = new List<byte> { Eq_, CommitEq, slot, save ? CommitSave : CommitLive };
+            commit.AddRange(BitConverter.GetBytes(0f));
+            commit.Add((byte)name.Length);
+            commit.AddRange(name.Select(c => (byte)c));
+            if (Cmd(commit.ToArray()) == null) return false;
+            if (save && slot >= 1 && slot <= Eq.Count) Eq[slot - 1] = new EqPreset { Name = name, Bands = bands };
+            return true;
         }
 
         public void Fill(Dictionary<string, object> j)
@@ -414,6 +547,7 @@ namespace RazerLite
                 { "connected", Connected }, { "eqSlot", EqSlot }, { "lightOn", LightOn }, { "micMuted", MicMuted }, { "boomMic", BoomMic },
                 { "sidetone", SidetoneOn || SidetoneCode > 0 ? LevelFromCode(SidetoneCode) : 0 },
                 { "noiseCancelling", EncOn }, { "viaDongle", _dongle },
+                { "eq", Eq.Select(p => (object)new Dictionary<string, object> { { "name", p.Name }, { "bands", p.Bands.Select(b => (object)b.Json()).ToList() } }).ToList() },
             };
         }
 
@@ -424,15 +558,15 @@ namespace RazerLite
             string setting = body.ContainsKey("setting") ? Convert.ToString(body["setting"]) : "";
             object v;
             body.TryGetValue("value", out v);
-            bool on = v is bool ? (bool)v : Convert.ToInt32(v ?? 0) != 0;
-            int n = v is bool ? ((bool)v ? 1 : 0) : Convert.ToInt32(v ?? 0);
+            bool on = v is bool ? (bool)v : (v is Dictionary<string, object> ? false : Convert.ToInt32(v ?? 0) != 0);
+            int n = v is bool ? ((bool)v ? 1 : 0) : (v is Dictionary<string, object> ? 0 : Convert.ToInt32(v ?? 0));
             bool ok;
             string msg;
             switch (setting)
             {
                 case "eq":
                     int slot = Math.Max(1, Math.Min(3, n)); // the headset numbers its presets 1..3
-                    ok = Cmd(Eq, SelectEq, (byte)slot) != null;
+                    ok = Cmd(Eq_, SelectEq, (byte)slot) != null;
                     if (ok) EqSlot = slot;
                     msg = "EQ preset " + slot + ".";
                     break;
@@ -446,6 +580,21 @@ namespace RazerLite
                     if (ok) LightOn = on;
                     msg = "Lighting " + (on ? "on." : "off.");
                     break;
+                case "eqBands":
+                    {
+                        var d = v as Dictionary<string, object>;
+                        int eqSlot = d != null && d.ContainsKey("slot") ? Convert.ToInt32(d["slot"]) : 0;
+                        if (eqSlot < 1 || eqSlot > 3) return new ApiResult(false, "Pick preset 1, 2 or 3.");
+                        bool save = d.ContainsKey("save") && Convert.ToBoolean(d["save"]);
+                        var bands = new List<EqBand>();
+                        var arr = d.ContainsKey("bands") ? d["bands"] as ArrayList : null;
+                        if (arr != null)
+                            foreach (Dictionary<string, object> b in arr)
+                                bands.Add(new EqBand { Type = Convert.ToInt32(b["type"]), Freq = Convert.ToDouble(b["freq"]), Gain = Convert.ToDouble(b["gain"]), Q = Convert.ToDouble(b["q"]) });
+                        ok = WriteEq((byte)eqSlot, d.ContainsKey("name") ? Convert.ToString(d["name"]) : "Custom", bands, save);
+                        msg = save ? "Saved to preset " + eqSlot + " on the headset." : "";
+                        break;
+                    }
                 case "sidetone":
                     ok = SetSidetone(Math.Max(0, Math.Min(100, n)));
                     msg = "Sidetone " + LevelFromCode(SidetoneCode) + "%.";
@@ -573,7 +722,32 @@ namespace RazerLite
     {
         readonly byte[] _st = new byte[41];
         byte[] _reply;
-        public DemoScape() { _st[5] = 1; _st[4] = 1; _st[6] = 1; _st[14] = 82; _st[15] = 1; _st[16] = 60; _st[19] = 1; }
+        readonly byte[][] _eq = new byte[6][];
+        readonly string[] _names = { "", "Balance", "", "", "", "" };
+        byte[] _pending = new byte[61];
+
+        static byte[] Preset(int slot, params double[][] bands)
+        {
+            var v = new List<byte> { (byte)((slot << 4) | 7) };
+            for (int i = 0; i < 5; i++)
+            {
+                var b = i < bands.Length ? bands[i] : null;
+                int f = b == null ? 32 : (int)b[1];
+                v.AddRange(new byte[] { (byte)(b == null ? 0 : 1), (byte)(b == null ? 0 : (int)b[0]), (byte)f, (byte)(f >> 8) });
+                v.AddRange(BitConverter.GetBytes((float)(b == null ? 0 : b[2])));
+                v.AddRange(BitConverter.GetBytes((float)(b == null ? 0.5 : b[3])));
+            }
+            return v.ToArray();
+        }
+        public DemoScape()
+        {
+            _eq[1] = Preset(1, new double[] { 1, 120, 3, 0.7 }, new double[] { 0, 3000, -2, 1.2 }, new double[] { 2, 9000, 2, 0.7 });
+            _eq[2] = new byte[61]; _eq[3] = new byte[61];
+            _eq[4] = Preset(4, new double[] { 0, 2500, 4, 1 }, new double[] { 1, 150, -3, 0.7 });
+            _eq[5] = Preset(5, new double[] { 1, 90, 6, 0.7 }, new double[] { 0, 1200, -1.5, 0.9 });
+            Init();
+        }
+        void Init() { _st[5] = 1; _st[4] = 1; _st[6] = 1; _st[14] = 82; _st[15] = 1; _st[16] = 60; _st[19] = 1; }
         public bool Write(byte[] report)
         {
             byte t = report[1], c = report[2];
@@ -582,6 +756,19 @@ namespace RazerLite
             else if (t == 241 && c == 33) { r = new List<byte> { 2 }; r.AddRange(_st); r[1] = t; r[2] = c; r[3] = 0; }
             else if (t == 241 && c == 1) r.AddRange(System.Text.Encoding.ASCII.GetBytes("1.2.7\0"));
             else if (t == 167 && c == 7) _st[5] = report[3];
+            else if (t == 167 && c == 4)
+            {
+                int slot = Math.Min(5, (int)report[3]);
+                if (report[4] == 0) { r = new List<byte> { 2, t, c }; r.AddRange(_eq[slot]); }
+                else { r = new List<byte> { 2, t, c, 0, (byte)_names[slot].Length }; r.AddRange(_names[slot].Select(ch => (byte)ch)); }
+            }
+            else if (t == 167 && c == 1) _pending = report.Skip(3).Take(61).ToArray();
+            else if (t == 167 && c == 3 && report[4] == 2)
+            {
+                int slot = Math.Min(3, (int)report[3]);
+                _eq[slot] = _pending;
+                _names[slot] = new string(report.Skip(10).Take(report[9]).Select(b => (char)b).ToArray());
+            }
             else if (t == 241 && c == 54) _st[19] = report[3];
             else if (t == 164 && c == 4) _st[6] = report[3];
             else if (t == 241 && c == 52)
