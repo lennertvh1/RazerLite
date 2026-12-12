@@ -12,6 +12,7 @@
 - Built-in updates on all three systems: Windows runs the new installer silently, macOS swaps in the new app, Linux updates the AppImage itself or installs the .deb/.rpm through the system password prompt. Every download is checked against GitHub's SHA-256.
 - Linux: a *Fix permissions* button installs the udev rule when you use the AppImage.
 
+- Classic exe: opening RazerLite from the tray no longer shows a notification, and brings the existing window to the front instead of opening a second one. Quitting from the tray, or installing an update, now also closes the window.
 - Devices in the sidebar are cards again, with the battery bar and a clear Charging indicator.
 - Buttons moved under the mouse, next to Performance and Power.
 - The connection now says which kind of wireless: HyperSpeed, HyperPolling, Bluetooth or (older models) 2.4 GHz.

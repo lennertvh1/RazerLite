@@ -97,6 +97,61 @@ namespace RazerLite
         }
     }
 
+    /// <summary>Finds the RazerLite app window (an Edge --app window titled "RazerLite").</summary>
+    internal static class UiWindows
+    {
+        delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder sb, int max);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+        const int SW_RESTORE = 9;
+        const uint WM_CLOSE = 0x0010;
+
+        public static System.Collections.Generic.List<IntPtr> Find()
+        {
+            var found = new System.Collections.Generic.List<IntPtr>();
+            var sb = new System.Text.StringBuilder(256);
+            try
+            {
+                EnumWindows((h, l) =>
+                {
+                    if (!IsWindowVisible(h)) return true;
+                    sb.Length = 0;
+                    GetWindowText(h, sb, sb.Capacity);
+                    string title = sb.ToString();
+                    if (title != "RazerLite" && !title.StartsWith("RazerLite - ")) return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    try
+                    {
+                        using (var p = Process.GetProcessById((int)pid))
+                            if (p.ProcessName.Equals("msedge", StringComparison.OrdinalIgnoreCase)) found.Add(h);
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch (Exception ex) { Log.Write("ui windows: " + ex.Message); }
+            return found;
+        }
+
+        public static void Focus(IntPtr h)
+        {
+            if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+            SetForegroundWindow(h);
+        }
+
+        public static void CloseAll()
+        {
+            foreach (var h in Find()) PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
     /// <summary>Invisible window that owns the tray icon, the OSD and the app lifetime.</summary>
     internal class Host : Form
     {
@@ -175,6 +230,9 @@ namespace RazerLite
         void OpenUi()
         {
             if (_noBrowser) return;
+            // Already open: bring that window forward instead of opening a second one.
+            var open = UiWindows.Find();
+            if (open.Count > 0) { UiWindows.Focus(open[0]); return; }
             string url = _web.Url;
             string edge = FindEdge();
             Log.Write("opening UI with " + (edge ?? "default browser"));
@@ -190,7 +248,6 @@ namespace RazerLite
                     Process.Start(psi);
                 }
                 else Process.Start(url);
-                _tray.ShowBalloonTip(2500, "RazerLite is running", "Opening the window. Click the tray icon to open it again later.", ToolTipIcon.Info);
             }
             catch (Exception ex)
             {
@@ -229,6 +286,8 @@ namespace RazerLite
 
         void Quit()
         {
+            // The window is a separate Edge process; close it too, so quitting (or updating) leaves nothing behind.
+            UiWindows.CloseAll();
             _tray.Visible = false;
             if (_hook != null) _hook.Dispose();
             _ctl.Shutdown();
