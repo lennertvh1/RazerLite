@@ -166,6 +166,7 @@ pub struct Controller {
     hid: Option<hidapi::HidApi>,
     slots: Vec<Slot>,
     others: Vec<OtherSlot>,
+    others_live: Option<std::time::Instant>,
     unsupported: Vec<String>,
     error: Option<String>,
     last_paths: String,
@@ -188,6 +189,7 @@ pub fn start(demo: bool, host: Host, buttons: Arc<RwLock<ButtonMap>>) -> Engine 
                 hid: None,
                 slots: Vec::new(),
                 others: Vec::new(),
+                others_live: None,
                 unsupported: Vec::new(),
                 error: None,
                 last_paths: String::new(),
@@ -557,6 +559,13 @@ impl Controller {
     pub fn state(&mut self) -> Value {
         for s in self.slots.iter_mut() {
             refresh_live(s, false);
+        }
+        // While the window is open, keep the headset in sync with its own buttons (EQ, mute, lighting).
+        if self.others_live.map_or(true, |t| t.elapsed() > std::time::Duration::from_millis(1800)) {
+            self.others_live = Some(std::time::Instant::now());
+            for o in self.others.iter_mut().filter(|o| o.responsive && matches!(o.dev, OtherDev::Scape(_))) {
+                o.refresh();
+            }
         }
         let devices: Vec<Value> = self
             .slots

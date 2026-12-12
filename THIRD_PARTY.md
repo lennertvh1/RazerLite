@@ -4,7 +4,7 @@
   - `src-tauri/csrc/openrazer/` holds OpenRazer's `razerchromacommon.c`, `razerchromacommon.h`, `razercommon.h` and `compat.h`, unchanged, compiled into the cross-platform app.
   - `src/Chroma.g.cs` is translated from `driver/razerchromacommon.c` by `tools/transpile_chroma.py`.
   - `src/devices.json` is generated from the OpenRazer drivers and daemon by `tools/gen_devices.py`.
-- **VIA keyboard definitions** (GPL-3.0), https://github.com/the-via/keyboards — `src-tauri/src/via_devices.json` is generated from the Keychron definitions in `v3/keychron` by `tools/gen_via.py`.
+- **VIA keyboard definitions** (GPL-3.0), https://github.com/the-via/keyboards — `src-tauri/src/via_devices.json` is generated from the Keychron definitions in `v3/keychron` by `tools/gen_via.py`, together with the VIA definitions Keychron publishes in its QMK fork (https://github.com/Keychron/qmk_firmware, GPL-2.0-or-later) for models that aren't in the VIA list yet (K Pro, Max, HE and others).
 - **Fractal Design Scape**: the headset's HID commands were learned from how Fractal's Adjust Pro web app talks to it, for interoperability. No Fractal code is included.
 - **Astryx** (MIT), https://github.com/facebook/astryx — UI components and the neutral theme the RazerLite theme extends.
 - **Tauri** (MIT/Apache-2.0), **hidapi** (BSD/GPL, used under the BSD licence) and other Rust crates listed in `src-tauri/Cargo.lock`.

@@ -113,6 +113,7 @@ namespace RazerLite
 
         List<Slot> _slots = new List<Slot>();
         List<IOtherDevice> _others = new List<IOtherDevice>();
+        DateTime _othersLive = DateTime.MinValue;
         List<string> _unsupported = new List<string>();
         string _error;
         string _lastPathSet = "";
@@ -342,6 +343,12 @@ namespace RazerLite
         public Dictionary<string, object> State()
         {
             foreach (var s in _slots) RefreshLive(s);
+            // While the window is open, keep the headset in sync with its own buttons (EQ, mute, lighting).
+            if ((DateTime.UtcNow - _othersLive).TotalMilliseconds > 1800)
+            {
+                _othersLive = DateTime.UtcNow;
+                foreach (var o in _others.Where(o => o.Type == "headset" && o.Responsive)) { try { o.Refresh(); } catch (Exception ex) { Log.Write(o.Name + ": " + ex.Message); } }
+            }
             var devices = new List<object>();
             foreach (var s in _slots)
             {

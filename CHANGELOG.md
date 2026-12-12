@@ -2,8 +2,8 @@
 
 ## 2.2.0
 
-- **New: Keychron keyboards** (both apps). Every Keychron keyboard with QMK/VIA firmware (102 models) gets a Lighting page: effect, brightness, speed and colour, stored in the keyboard. Talks the VIA protocol; which settings a model has comes from the official VIA definitions.
-- **New: Fractal Design Scape headset** (both apps), wired or through its dongle: battery, EQ preset 1–3 (numbered like the lights on the headset), mic noise cancelling, sidetone level, lighting on/off and mic mute status. Custom EQ curves and lighting effects stay in Fractal's Adjust app. Turning the headset on is picked up within a few seconds.
+- **New: Keychron keyboards** (both apps). Every Keychron keyboard with QMK/VIA firmware (415 models, including the K Pro, Max and HE series) gets a Lighting page: effect, brightness, speed and colour, stored in the keyboard. Talks the VIA protocol; which settings a model has comes from the official VIA definitions.
+- **New: Fractal Design Scape headset** (both apps), wired or through its dongle: battery, EQ preset 1–3 (numbered like the lights on the headset), mic noise cancelling, sidetone level, lighting on/off and mic mute status. Custom EQ curves and lighting effects stay in Fractal's Adjust app. Turning the headset on is picked up within a few seconds, and changes made with the headset's own buttons show up in the window within two seconds.
 - Keychron keyboards that can't be controlled (no cable, Bluetooth only, or non-VIA firmware) are listed with the reason instead of being left out.
 - **New: RazerLite for Windows, macOS and Linux.** A new app (Tauri + Rust) with installers: a setup for Windows, a .dmg for macOS, and .deb, .rpm and AppImage packages for Linux. Same interface, same settings file.
 - The new app compiles OpenRazer's own protocol code (razerchromacommon.c) instead of a translation, so every device gets exactly the commands the Linux driver sends.
