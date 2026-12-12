@@ -88,11 +88,18 @@ const fmtDb = (g: number) => `${g > 0 ? '+' : ''}${g.toFixed(1)} dB`;
 
 // ---------------------------------------------------------------- graph
 
-const W = 760;
-const H = 320;
+// The graph is drawn 1:1 in pixels: as wide as its container, with a height that grows a little with it.
 const PAD = {l: 40, r: 12, t: 14, b: 26};
-const PW = W - PAD.l - PAD.r;
-const PH = H - PAD.t - PAD.b;
+let W = 760;
+let H = 320;
+let PW = W - PAD.l - PAD.r;
+let PH = H - PAD.t - PAD.b;
+function setSize(width: number) {
+  W = Math.max(420, Math.round(width));
+  H = Math.round(Math.min(440, Math.max(260, W * 0.36)));
+  PW = W - PAD.l - PAD.r;
+  PH = H - PAD.t - PAD.b;
+}
 const xOf = (f: number) => PAD.l + logPos(f) * PW;
 const yOf = (g: number) => PAD.t + ((GMAX - Math.max(-GMAX - 3, Math.min(GMAX + 3, g))) / (2 * GMAX)) * PH;
 const fOfX = (x: number) => fromLogPos(Math.max(0, Math.min(1, (x - PAD.l) / PW)));
@@ -128,11 +135,21 @@ function EqGraph({bands, selected, disabled, onSelect, onChange, onCommit, onAdd
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{i: number; dx: number; dy: number} | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  const [width, setWidth] = useState(760);
+  setSize(width);
+  useEffect(() => {
+    const el = svg.current?.parentElement;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth || 760));
+    ro.observe(el);
+    setWidth(el.clientWidth || 760);
+    return () => ro.disconnect();
+  }, []);
   const latest = useRef({bands, selected, hover, disabled, onChange, onCommit});
   latest.current = {bands, selected, hover, disabled, onChange, onCommit};
 
-  const total = useMemo(() => curvePath(bands), [bands]);
-  const single = useMemo(() => (selected != null && bands[selected] ? curvePath([bands[selected]]) : null), [bands, selected]);
+  const total = useMemo(() => curvePath(bands), [bands, width]);
+  const single = useMemo(() => (selected != null && bands[selected] ? curvePath([bands[selected]]) : null), [bands, selected, width]);
 
   const toView = (e: {clientX: number; clientY: number}) => {
     const r = svg.current!.getBoundingClientRect();
@@ -161,7 +178,8 @@ function EqGraph({bands, selected, disabled, onSelect, onChange, onCommit, onAdd
     <svg
       ref={svg}
       viewBox={`0 0 ${W} ${H}`}
-      width="100%"
+      width={W}
+      height={H}
       role="application"
       aria-label="Equalizer. Drag a point to change its frequency and gain, scroll on it to change its width, double-click to add a band, Delete removes the selected band, arrow keys nudge it."
       tabIndex={disabled ? -1 : 0}
