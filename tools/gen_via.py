@@ -31,13 +31,60 @@ def controls(menu, path=()):
             found += controls(v, path)
     return found
 
+def kle_keys(rows):
+    """KLE layout -> [x, y, w, h, row, col, encoder, r, rx, ry] per key (decals and option alternatives dropped)."""
+    keys = []
+    c = {'x': 0.0, 'y': 0.0, 'r': 0.0, 'rx': 0.0, 'ry': 0.0, 'w': 1.0, 'h': 1.0, 'd': False}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, list):
+            continue
+        for it in row:
+            if isinstance(it, dict):
+                if 'r' in it: c['r'] = it['r']
+                if 'rx' in it: c['rx'] = it['rx']; c['x'] = c['rx']; c['y'] = c['ry']
+                if 'ry' in it: c['ry'] = it['ry']; c['x'] = c['rx']; c['y'] = c['ry']
+                c['x'] += it.get('x', 0); c['y'] += it.get('y', 0)
+                c['w'] = it.get('w', c['w']); c['h'] = it.get('h', c['h'])
+                if it.get('d'): c['d'] = True
+                continue
+            labels = str(it).split('\n')
+            pos = labels[0].split(',') if labels else []
+            opt = labels[8] if len(labels) > 8 else ''
+            enc = labels[9] if len(labels) > 9 else ''
+            if not c['d'] and len(pos) == 2 and all(p.strip().isdigit() for p in pos) and (not opt or opt.split(',')[-1].strip() == '0'):
+                e = int(enc[1:]) if enc.startswith('e') and enc[1:].isdigit() else -1
+                k = [round(c['x'], 3), round(c['y'], 3), c['w'], c['h'], int(pos[0]), int(pos[1]), e]
+                if c['r']: k += [c['r'], c['rx'], c['ry']]
+                keys.append(k)
+            c['x'] += c['w']
+            c['w'] = c['h'] = 1.0
+            c['d'] = False
+        c['y'] += 1
+        c['x'] = c['rx']
+    return keys
+
+layouts, layout_ids = [], {}
+customs, custom_ids = [], {}
+
+def intern(table, ids, value):
+    key = json.dumps(value, separators=(',', ':'))
+    if key not in ids:
+        ids[key] = len(table)
+        table.append(value)
+    return ids[key]
+
 def entry(d):
     menus = [m for m in d.get('menus', []) if isinstance(m, dict)]
-    return {
+    keys = kle_keys(d.get('layouts', {}).get('keymap'))
+    custom = [{'name': c.get('name'), 'title': c.get('title'), 'short': c.get('shortName')} for c in d.get('customKeycodes') or [] if isinstance(c, dict)]
+    e = {
         'vid': hexint(d['vendorId']), 'pid': hexint(d['productId']), 'name': d['name'],
         'rows': d.get('matrix', {}).get('rows'), 'cols': d.get('matrix', {}).get('cols'),
         'controls': controls(menus),
     }
+    if keys: e['layout'] = intern(layouts, layout_ids, keys)
+    if custom: e['custom'] = intern(customs, custom_ids, custom)
+    return e
 
 def load(f):
     try:
@@ -68,5 +115,7 @@ for k in extra:
             by_id[(e['vid'], e['pid'])] = e
 devices = [dict((k, v) for k, v in e.items() if k != '_kc') for e in sorted(by_id.values(), key=lambda e: (e['name'], e['pid']))]
 print(f"{via_count} from the VIA list, {len(devices) - via_count} more from Keychron's firmware")
-json.dump({'source': 'Generated from the-via/keyboards (GPL-3.0) by tools/gen_via.py', 'devices': devices}, open(out, 'w'), separators=(',', ':'))
+json.dump({'source': 'Generated from the-via/keyboards (GPL-3.0) and Keychron/qmk_firmware (GPL-2.0+) by tools/gen_via.py',
+           'devices': devices, 'layouts': layouts, 'customKeycodes': customs}, open(out, 'w'), separators=(',', ':'))
+print(f"{len(layouts)} distinct layouts, {len(customs)} custom keycode sets")
 print(f"{len(devices)} keyboards, {sum(1 for d in devices if d['controls'])} with lighting controls, {os.path.getsize(out)//1024} KB")

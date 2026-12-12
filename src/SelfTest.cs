@@ -72,6 +72,18 @@ namespace RazerLite
             if (kb != null)
             {
                 kb.Refresh();
+                check(kb.Layers == DemoVia.DemoLayers && kb.Keymap.Length == kb.Layers * 6 * 21 && kb.Keymap[21 + 1] == 0x1E, "keymap read");
+                check(kb.Macros.Count == 16 && System.Text.Encoding.ASCII.GetString(kb.Macros[0]) == "Hello from RazerLite!", "macros read");
+                check(kb.Debounce != null && kb.Nkro == true && kb.Rate != null && kb.Lpm != null, "Keychron settings read");
+                check(kb.Handle("/api/via-key", new Dictionary<string, object> { { "layer", 2 }, { "row", 3 }, { "col", 1 }, { "code", 0x29 } }).Ok, "set key");
+                check(kb.Handle("/api/via-macros", new Dictionary<string, object> { { "macros", new System.Collections.ArrayList { new System.Collections.ArrayList { 97, 98, 99 } } } }).Ok, "set macros");
+                check(kb.Handle("/api/via-keychron", new Dictionary<string, object> { { "setting", "debounce" }, { "value", new Dictionary<string, object> { { "type", 0 }, { "time", 8 } } } }).Ok, "set debounce");
+                kb.LoadAll();
+                var js = new Dictionary<string, object>();
+                kb.Fill(js);
+                string json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(js);
+                check(json.Contains("\"keymap\":[") && json.Contains("\"keys\":[[") && json.Contains("\"debounce\":{"), "keyboard JSON");
+                check(kb.Keymap[(2 * 6 + 3) * 21 + 1] == 0x29 && System.Text.Encoding.ASCII.GetString(kb.Macros[0]) == "abc" && kb.Macros[1].Length == 0 && kb.Debounce[1] == 8, "keymap/macros/debounce round trip");
                 check(kb.Responsive, "keyboard not responding");
                 var r1 = kb.Handle("/api/via", new Dictionary<string, object> { { "name", "id_qmk_rgb_matrix_color" }, { "value", new System.Collections.ArrayList { 10, 200 } } });
                 var r2 = kb.Handle("/api/via", new Dictionary<string, object> { { "name", "id_qmk_rgb_matrix_brightness" }, { "value", 77 }, { "save", false } });

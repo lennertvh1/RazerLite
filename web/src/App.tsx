@@ -42,12 +42,15 @@ import {
   Download,
   ArrowLeft,
   ArrowRight,
+  ListVideo,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {getState, post, type AppState, type ButtonId, type Device, type Zone} from './api';
 import {ViaLightingPage, HeadsetAudioPage} from './others';
+import {KeymapPage, MacrosPage, KeyboardSettingsPage, hasKeychronSettings} from './keymap';
 import {comboFromEvent, prettyCombo} from './keys';
 
-type Page = 'performance' | 'lighting' | 'audio' | 'buttons' | 'power' | 'settings';
+type Page = 'performance' | 'keys' | 'macros' | 'kbsettings' | 'lighting' | 'audio' | 'buttons' | 'power' | 'settings';
 export type Run = (path: string, body?: object, quiet?: boolean) => Promise<boolean>;
 
 const MIN_DPI = 100;
@@ -74,7 +77,10 @@ const shortName = (d: Device) => d.name.replace(/^Razer /, '').replace(/^Fractal
 function pagesFor(d: Device | undefined): Page[] {
   const pages: Page[] = [];
   if (d && (d.caps.dpi || d.caps.stages || d.caps.polling)) pages.push('performance');
+  if (d?.via?.keyboard) pages.push('keys');
   if (d && (d.zones.length > 0 || (d.via?.controls.length ?? 0) > 0)) pages.push('lighting');
+  if (d?.via?.keyboard && d.via.keyboard.macros.length > 0) pages.push('macros');
+  if (hasKeychronSettings(d?.via?.keyboard)) pages.push('kbsettings');
   if (d && d.headset) pages.push('audio');
   if (d && d.type === 'mouse' && !d.brand) pages.push('buttons');
   if (d && (d.caps.battery || d.caps.idle)) pages.push('power');
@@ -142,7 +148,10 @@ export default function App() {
 
   const pageNav: {id: Page; label: string; icon: typeof Gauge}[] = [
     {id: 'performance', label: 'Performance', icon: Gauge},
+    {id: 'keys', label: 'Keys', icon: Keyboard},
     {id: 'lighting', label: 'Lighting', icon: Sparkles},
+    {id: 'macros', label: 'Macros', icon: ListVideo},
+    {id: 'kbsettings', label: 'Keyboard settings', icon: SlidersHorizontal},
     {id: 'audio', label: 'Audio', icon: Headphones},
     {id: 'buttons', label: 'Buttons', icon: MousePointerClick},
     {id: 'power', label: 'Power', icon: BatteryMedium},
@@ -227,7 +236,7 @@ export default function App() {
       </VStack>
 
       <StackItem size="fill">
-        <VStack gap={1} height="100%" vAlign="end" paddingInline={2}>
+        <VStack gap={1} vAlign="end" paddingInline={2} paddingBlockStart={4}>
           {state?.demo && <Badge label="Demo mode" variant="warning" />}
           {state?.update?.isDevBuild && <Badge label="Development build" variant="orange" />}
           <Text type="supporting" color="secondary">
@@ -256,6 +265,9 @@ export default function App() {
             {state && device && effectivePage === 'lighting' && !device.via && <LightingPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'lighting' && device.via && <ViaLightingPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'audio' && <HeadsetAudioPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'keys' && <KeymapPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'macros' && <MacrosPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'kbsettings' && <KeyboardSettingsPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'power' && <PowerPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'buttons' && <ButtonsPage state={state} device={device} run={run} />}
             {state && effectivePage === 'settings' && <SettingsPage state={state} run={run} />}

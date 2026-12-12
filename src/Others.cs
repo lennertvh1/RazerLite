@@ -162,11 +162,12 @@ namespace RazerLite
 
     internal class ViaDef
     {
-        public int Vid, Pid;
+        public int Vid, Pid, Rows, Cols, Layout = -1, Custom = -1;
         public string Name;
         public List<ViaControl> Controls = new List<ViaControl>();
 
         static Dictionary<long, ViaDef> _all;
+        public static ArrayList Layouts = new ArrayList(), Customs = new ArrayList();
         public static Dictionary<long, ViaDef> All
         {
             get
@@ -180,6 +181,11 @@ namespace RazerLite
                 foreach (Dictionary<string, object> e in (ArrayList)root["devices"])
                 {
                     var def = new ViaDef { Vid = Convert.ToInt32(e["vid"]), Pid = Convert.ToInt32(e["pid"]), Name = (string)e["name"] };
+                    object v;
+                    if (e.TryGetValue("rows", out v) && v != null) def.Rows = Convert.ToInt32(v);
+                    if (e.TryGetValue("cols", out v) && v != null) def.Cols = Convert.ToInt32(v);
+                    if (e.TryGetValue("layout", out v) && v != null) def.Layout = Convert.ToInt32(v);
+                    if (e.TryGetValue("custom", out v) && v != null) def.Custom = Convert.ToInt32(v);
                     object cs;
                     if (e.TryGetValue("controls", out cs) && cs != null)
                         foreach (Dictionary<string, object> c in (ArrayList)cs)
@@ -191,6 +197,9 @@ namespace RazerLite
                             });
                     d[((long)def.Vid << 16) | (uint)def.Pid] = def;
                 }
+                object lay, cus;
+                if (root.TryGetValue("layouts", out lay) && lay is ArrayList) Layouts = (ArrayList)lay;
+                if (root.TryGetValue("customKeycodes", out cus) && cus is ArrayList) Customs = (ArrayList)cus;
                 return _all = d;
             }
         }
@@ -208,7 +217,23 @@ namespace RazerLite
         public const int UsagePage = 0xFF60, UsageId = 0x61;
         const int Report = 32;
         const byte GetProtocol = 0x01, GetKeyboardValue = 0x02, FirmwareVersion = 0x04,
-                   CustomSet = 0x07, CustomGet = 0x08, CustomSave = 0x09, Unhandled = 0xFF;
+                   CustomSet = 0x07, CustomGet = 0x08, CustomSave = 0x09, Unhandled = 0xFF,
+                   SetKeycode = 0x05, MacroCount = 0x0C, MacroSize = 0x0D, MacroGet = 0x0E, MacroSet = 0x0F,
+                   LayerCount = 0x11, KeymapGet = 0x12, EncoderGet = 0x14, EncoderSet = 0x15;
+        const int Chunk = 28;
+        // Keychron's own commands (keyboards/keychron/common/keychron_raw_hid.h), only in newer firmware.
+        const byte KcProtocol = 0xA0, KcMisc = 0xA7, MiscProtocol = 0x01, DebounceGet = 0x05, DebounceSet = 0x06,
+                   LpmGet = 0x0B, LpmSet = 0x0C, RateGet = 0x0D, RateSet = 0x0E, NkroGet = 0x12, NkroSet = 0x13;
+        const byte MiscDebounce = 1 << 2, MiscLpm = 1 << 4, MiscRate = 1 << 5, MiscNkro = 1 << 7;
+
+        bool _loaded;
+        public int Layers;
+        public ushort[] Keymap = new ushort[0];
+        public ushort[][][] Encoders = new ushort[0][][];
+        public int MacroBytes;
+        public List<byte[]> Macros = new List<byte[]>();
+        public int[] Debounce, Rate, Lpm; // null when the firmware doesn't have it
+        public bool? Nkro;
 
         readonly IReportPipe _p;
         readonly ViaDef _def;
@@ -266,6 +291,211 @@ namespace RazerLite
                 var r = Cmd(CustomGet, (byte)c.Channel, (byte)c.Id);
                 if (r != null) { var b = new byte[c.Width]; Array.Copy(r, 3, b, 0, b.Length); _values[c.Name] = b; }
             }
+            if (!_loaded) LoadAll();
+        }
+
+        int EncoderCount()
+        {
+            if (_def.Layout < 0 || _def.Layout >= ViaDef.Layouts.Count) return 0;
+            int n = 0;
+            foreach (ArrayList k in (ArrayList)ViaDef.Layouts[_def.Layout])
+                if (k.Count > 6) n = Math.Max(n, Convert.ToInt32(k[6]) + 1);
+            return n;
+        }
+
+        /// <summary>Reads the keymap of every layer, the knobs, the macros and Keychron's own settings.</summary>
+        public void LoadAll()
+        {
+            _loaded = true;
+            int rows = _def.Rows, cols = _def.Cols;
+            var lc = Cmd(LayerCount);
+            Layers = lc != null ? lc[1] : 0;
+            Keymap = new ushort[0];
+            if (rows > 0 && cols > 0 && Layers > 0)
+            {
+                int total = Layers * rows * cols * 2;
+                var buf = new List<byte>(total);
+                for (int off = 0; off < total; off += Chunk)
+                {
+                    int n = Math.Min(Chunk, total - off);
+                    var r = Cmd(KeymapGet, (byte)(off >> 8), (byte)off, (byte)n);
+                    if (r == null) break;
+                    buf.AddRange(r.Skip(4).Take(n));
+                }
+                if (buf.Count == total)
+                {
+                    Keymap = new ushort[total / 2];
+                    for (int i = 0; i < Keymap.Length; i++) Keymap[i] = (ushort)((buf[2 * i] << 8) | buf[2 * i + 1]);
+                }
+            }
+            int enc = EncoderCount();
+            Encoders = new ushort[Layers][][];
+            for (int l = 0; l < Layers; l++)
+            {
+                Encoders[l] = new ushort[enc][];
+                for (int e = 0; e < enc; e++)
+                {
+                    Encoders[l][e] = new ushort[2];
+                    for (int dir = 0; dir < 2; dir++)
+                    {
+                        var r = Cmd(EncoderGet, (byte)l, (byte)e, (byte)dir);
+                        Encoders[l][e][dir] = r == null ? (ushort)0 : (ushort)((r[4] << 8) | r[5]);
+                    }
+                }
+            }
+            ReadMacros();
+            ReadKeychron();
+        }
+
+        void ReadMacros()
+        {
+            Macros = new List<byte[]>();
+            var c = Cmd(MacroCount);
+            var z = Cmd(MacroSize);
+            int count = c != null ? c[1] : 0;
+            MacroBytes = z != null ? (z[1] << 8) | z[2] : 0;
+            if (count == 0 || MacroBytes == 0) return;
+            var buf = new List<byte>(MacroBytes);
+            // Stop once every macro's terminator has been seen; the rest of the buffer is unused.
+            for (int off = 0; off < MacroBytes && buf.Count(b => b == 0) < count; off += Chunk)
+            {
+                int n = Math.Min(Chunk, MacroBytes - off);
+                var r = Cmd(MacroGet, (byte)(off >> 8), (byte)off, (byte)n);
+                if (r == null) return;
+                buf.AddRange(r.Skip(4).Take(n));
+            }
+            var cur = new List<byte>();
+            foreach (var b in buf)
+            {
+                if (Macros.Count >= count) break;
+                if (b == 0) { Macros.Add(cur.ToArray()); cur.Clear(); } else cur.Add(b);
+            }
+            while (Macros.Count < count) Macros.Add(new byte[0]);
+        }
+
+        void ReadKeychron()
+        {
+            Debounce = Rate = Lpm = null;
+            Nkro = null;
+            if (Cmd(KcProtocol) == null) return;
+            var m = Cmd(KcMisc, MiscProtocol);
+            if (m == null) return;
+            byte f = m[5];
+            if ((f & MiscDebounce) != 0) { var r = Cmd(KcMisc, DebounceGet); if (r != null && r[2] == 0) Debounce = new int[] { r[4], r[5] }; }
+            if ((f & MiscNkro) != 0) { var r = Cmd(KcMisc, NkroGet); if (r != null && r[2] == 0 && (r[3] & 6) != 0) Nkro = (r[3] & 1) == 1; }
+            if ((f & MiscRate) != 0) { var r = Cmd(KcMisc, RateGet); if (r != null && r[2] == 0) Rate = new int[] { r[3], r[4] }; }
+            if ((f & MiscLpm) != 0) { var r = Cmd(KcMisc, LpmGet); if (r != null && r[2] == 0) Lpm = new int[] { r[3] | (r[4] << 8), r[5] | (r[6] << 8) }; }
+        }
+
+        object KeyboardJson()
+        {
+            var j = new Dictionary<string, object>
+            {
+                { "rows", _def.Rows }, { "cols", _def.Cols }, { "layers", Layers },
+                { "keymap", Keymap.Select(k => (int)k).ToArray() },
+                { "encoders", Encoders.Select(l => l.Select(e => new[] { (int)e[0], (int)e[1] }).ToArray()).ToArray() },
+                { "keys", _def.Layout >= 0 && _def.Layout < ViaDef.Layouts.Count ? ViaDef.Layouts[_def.Layout] : new ArrayList() },
+                { "custom", _def.Custom >= 0 && _def.Custom < ViaDef.Customs.Count ? ViaDef.Customs[_def.Custom] : new ArrayList() },
+                { "macros", Macros.Select(m => m.Select(b => (int)b).ToArray()).ToArray() }, { "macroSize", MacroBytes },
+                { "keychron", new Dictionary<string, object>
+                    {
+                        { "debounce", Debounce == null ? null : new Dictionary<string, object> { { "type", Debounce[0] }, { "time", Debounce[1] } } },
+                        { "nkro", Nkro },
+                        { "rate", Rate == null ? null : new Dictionary<string, object> { { "div", Rate[0] }, { "mask", Rate[1] } } },
+                        { "lpm", Lpm == null ? null : new Dictionary<string, object> { { "backlight", Lpm[0] }, { "idle", Lpm[1] } } },
+                    } },
+            };
+            return j;
+        }
+
+        static int Num(Dictionary<string, object> b, string k) { object v; return b.TryGetValue(k, out v) && v != null ? Convert.ToInt32(v) : 0; }
+
+        ApiResult SetKey(Dictionary<string, object> b)
+        {
+            int layer = Num(b, "layer"), row = Num(b, "row"), col = Num(b, "col"), code = Num(b, "code");
+            if (layer >= Layers || row >= _def.Rows || col >= _def.Cols) return new ApiResult(false, "That key isn't on this keyboard.");
+            if (Cmd(SetKeycode, (byte)layer, (byte)row, (byte)col, (byte)(code >> 8), (byte)code) == null) return new ApiResult(false, _def.Name + " didn't accept the change.");
+            int i = (layer * _def.Rows + row) * _def.Cols + col;
+            if (i < Keymap.Length) Keymap[i] = (ushort)code;
+            return new ApiResult(true, "");
+        }
+
+        ApiResult SetEncoder(Dictionary<string, object> b)
+        {
+            int layer = Num(b, "layer"), id = Num(b, "id"), dir = Math.Min(1, Num(b, "dir")), code = Num(b, "code");
+            if (Cmd(EncoderSet, (byte)layer, (byte)id, (byte)dir, (byte)(code >> 8), (byte)code) == null) return new ApiResult(false, _def.Name + " didn't accept the change.");
+            if (layer < Encoders.Length && id < Encoders[layer].Length) Encoders[layer][id][dir] = (ushort)code;
+            return new ApiResult(true, "");
+        }
+
+        ApiResult SetMacros(Dictionary<string, object> b)
+        {
+            object v;
+            var list = b.TryGetValue("macros", out v) ? v as ArrayList : null;
+            var macros = new List<byte[]>();
+            if (list != null)
+                foreach (var m in list)
+                    macros.Add(((ArrayList)m).Cast<object>().Select(x => (byte)Convert.ToInt32(x)).Where(x => x != 0).ToArray());
+            while (macros.Count < Macros.Count) macros.Add(new byte[0]);
+            macros = macros.Take(Macros.Count).ToList();
+            var buf = new List<byte>();
+            foreach (var m in macros) { buf.AddRange(m); buf.Add(0); }
+            if (buf.Count > MacroBytes) return new ApiResult(false, "The macros are too long: " + buf.Count + " of " + MacroBytes + " bytes.");
+            for (int off = 0; off < buf.Count; off += Chunk)
+            {
+                int n = Math.Min(Chunk, buf.Count - off);
+                var p = new List<byte> { MacroSet, (byte)(off >> 8), (byte)off, (byte)n };
+                p.AddRange(buf.Skip(off).Take(n));
+                if (Cmd(p.ToArray()) == null) return new ApiResult(false, _def.Name + " didn't accept the macros.");
+            }
+            Macros = macros;
+            return new ApiResult(true, "Macros saved to the keyboard.");
+        }
+
+        ApiResult SetKeychron(Dictionary<string, object> b)
+        {
+            string setting = b.ContainsKey("setting") ? Convert.ToString(b["setting"]) : "";
+            var v = b.ContainsKey("value") ? b["value"] as Dictionary<string, object> : null;
+            if (v == null) v = new Dictionary<string, object>();
+            byte[] r;
+            string msg;
+            switch (setting)
+            {
+                case "debounce":
+                    {
+                        int t = Math.Min(6, Num(v, "type")), ms = Math.Min(255, Num(v, "time"));
+                        r = Cmd(KcMisc, DebounceSet, (byte)t, (byte)ms);
+                        if (r != null && r[2] == 0) Debounce = new[] { t, ms };
+                        msg = "Debounce set to " + ms + " ms.";
+                        break;
+                    }
+                case "nkro":
+                    {
+                        bool on = v.ContainsKey("on") && Convert.ToBoolean(v["on"]);
+                        r = Cmd(KcMisc, NkroSet, (byte)(on ? 1 : 0));
+                        if (r != null && r[2] == 0) Nkro = on;
+                        msg = "N-key rollover " + (on ? "on." : "off.");
+                        break;
+                    }
+                case "rate":
+                    {
+                        int div = Math.Min(6, Num(v, "div"));
+                        r = Cmd(KcMisc, RateSet, (byte)div);
+                        if (r != null && r[2] == 0 && Rate != null) Rate[0] = div;
+                        msg = "Report rate " + (8000 >> div) + " Hz.";
+                        break;
+                    }
+                case "lpm":
+                    {
+                        int bl = Math.Max(5, Math.Min(65535, Num(v, "backlight"))), idle = Math.Max(60, Math.Min(65535, Num(v, "idle")));
+                        r = Cmd(KcMisc, LpmSet, (byte)bl, (byte)(bl >> 8), (byte)idle, (byte)(idle >> 8));
+                        if (r != null && r[2] == 0) Lpm = new[] { bl, idle };
+                        msg = "Sleep timers saved.";
+                        break;
+                    }
+                default: return new ApiResult(false, "Unknown setting.");
+            }
+            return r != null && r[2] == 0 ? new ApiResult(true, msg) : new ApiResult(false, _def.Name + " didn't accept the change.");
         }
 
         object Value(ViaControl c)
@@ -287,11 +517,20 @@ namespace RazerLite
                         { "name", c.Name }, { "label", c.Label }, { "group", c.Group }, { "type", c.Type },
                         { "options", c.Options }, { "showIf", c.ShowIf }, { "value", Value(c) },
                     }).ToList() },
+                { "keyboard", KeyboardJson() },
             };
         }
 
         public ApiResult Handle(string path, Dictionary<string, object> body)
         {
+            switch (path)
+            {
+                case "/api/via-key": return SetKey(body);
+                case "/api/via-encoder": return SetEncoder(body);
+                case "/api/via-macros": return SetMacros(body);
+                case "/api/via-keychron": return SetKeychron(body);
+                case "/api/via-reload": LoadAll(); return new ApiResult(true, "Read the keyboard again.");
+            }
             if (path != "/api/via") return new ApiResult(false, "Unknown request for this device.");
             string name = body.ContainsKey("name") ? Convert.ToString(body["name"]) : "";
             var c = _def.Controls.FirstOrDefault(x => x.Name == name);
@@ -686,8 +925,8 @@ namespace RazerLite
         public static List<IOtherDevice> Demo()
         {
             var list = new List<IOtherDevice>();
-            var def = ViaDef.All.Values.Where(d => d.Name.StartsWith("Keychron V6")).OrderBy(d => d.Pid).FirstOrDefault();
-            if (def != null) list.Add(new ViaKeyboard(new DemoVia(), def, "DEMO-VIA"));
+            var def = ViaDef.Find(0x3434, 0x0250) ?? ViaDef.All.Values.Where(d => d.Name.StartsWith("Keychron V6")).OrderBy(d => d.Pid).FirstOrDefault();
+            if (def != null) list.Add(new ViaKeyboard(new DemoVia(def.Rows > 0 ? def.Rows : 6, def.Cols > 0 ? def.Cols : 21), def, "DEMO-VIA"));
             list.Add(new ScapeHeadset(new DemoScape(), "DEMO-SCAPE", true, ScapeHeadset.DonglePid));
             return list;
         }
@@ -697,11 +936,50 @@ namespace RazerLite
     {
         readonly Dictionary<int, byte[]> _v = new Dictionary<int, byte[]> { { 0x301, new byte[] { 200 } }, { 0x302, new byte[] { 4 } }, { 0x303, new byte[] { 128 } }, { 0x304, new byte[] { 85, 255 } } };
         byte[] _reply;
+        public const int DemoLayers = 4;
+        readonly int _rows, _cols;
+        readonly byte[] _keymap, _macros = new byte[1024];
+        readonly Dictionary<int, ushort> _enc = new Dictionary<int, ushort>();
+        int _debType, _debTime = 5, _nkro = 1, _rate = 3, _lpmB = 300, _lpmI = 1800;
+
+        public DemoVia() : this(6, 21) { }
+
+        public DemoVia(int rows, int cols)
+        {
+            _rows = rows; _cols = cols;
+            // A typical row-by-row ANSI order on the base layers, media keys on the Fn layers' F-row, the rest transparent.
+            var kc = new[]
+            {
+                new ushort[] { 0x29, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x7E00, 0x7E01, 0x7E02, 0x7E03, 0x7E04 },
+                new ushort[] { 0x35, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x49, 0x4A, 0x4B, 0x53, 0x54, 0x55, 0x56 },
+                new ushort[] { 0x2B, 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31, 0x4C, 0x4D, 0x4E, 0x5F, 0x60, 0x61, 0x57 },
+                new ushort[] { 0x39, 0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x00, 0x28, 0x00, 0x00, 0x00, 0x5C, 0x5D, 0x5E, 0x00 },
+                new ushort[] { 0xE1, 0x00, 0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0x00, 0xE5, 0x00, 0x52, 0x00, 0x59, 0x5A, 0x5B, 0x58 },
+                new ushort[] { 0xE0, 0xE3, 0xE2, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0xE6, 0x5221, 0xE4, 0x50, 0x51, 0x4F, 0x00, 0x62, 0x00, 0x63, 0x00 },
+            };
+            var fn = new ushort[] { 0xC1, 0xC2, 0x7820, 0x7821, 0x7E05, 0x7E06, 0xAE, 0xAC, 0xAD, 0xA8, 0xAA, 0xA9 };
+            _keymap = new byte[DemoLayers * rows * cols * 2];
+            for (int l = 0; l < DemoLayers; l++)
+                for (int r = 0; r < rows; r++)
+                    for (int c = 0; c < cols; c++)
+                    {
+                        ushort b = r < kc.Length && c < kc[r].Length ? kc[r][c] : (ushort)0;
+                        ushort code = l == 0 || l == 2 ? b : (r == 0 && c >= 1 && c <= 12 ? fn[c - 1] : (ushort)1);
+                        int i = ((l * rows + r) * cols + c) * 2;
+                        _keymap[i] = (byte)(code >> 8); _keymap[i + 1] = (byte)code;
+                    }
+            var hello = System.Text.Encoding.ASCII.GetBytes("Hello from RazerLite!");
+            Array.Copy(hello, _macros, hello.Length);
+            var m1 = new byte[] { 1, 2, 0xE0, 1, 2, 0xE1, 1, 1, 0x29, 1, 3, 0xE1, 1, 3, 0xE0 };
+            Array.Copy(m1, 0, _macros, hello.Length + 1, m1.Length);
+        }
+
         public bool Write(byte[] report)
         {
             var d = report.Skip(1).ToArray();
             var r = new byte[33];
             Array.Copy(d, 0, r, 1, Math.Min(32, d.Length));
+            int off = d.Length > 3 ? (d[1] << 8) | d[2] : 0;
             switch (d[0])
             {
                 case 0x01: r[2] = 0; r[3] = 12; break;
@@ -709,6 +987,32 @@ namespace RazerLite
                 case 0x08: { byte[] v; if (!_v.TryGetValue((d[1] << 8) | d[2], out v)) v = new byte[2]; Array.Copy(v, 0, r, 4, v.Length); break; }
                 case 0x07: _v[(d[1] << 8) | d[2]] = d.Skip(3).Take(d[2] == 4 ? 2 : 1).ToArray(); break;
                 case 0x09: break;
+                case 0x11: r[2] = DemoLayers; break;
+                case 0x12: for (int i = 0; i < d[3]; i++) r[5 + i] = off + i < _keymap.Length ? _keymap[off + i] : (byte)0; break;
+                case 0x0E: for (int i = 0; i < d[3]; i++) r[5 + i] = off + i < _macros.Length ? _macros[off + i] : (byte)0; break;
+                case 0x0F: for (int i = 0; i < d[3]; i++) if (off + i < _macros.Length) _macros[off + i] = d[4 + i]; break;
+                case 0x05: { int i = ((d[1] * _rows + d[2]) * _cols + d[3]) * 2; if (i + 1 < _keymap.Length) { _keymap[i] = d[4]; _keymap[i + 1] = d[5]; } break; }
+                case 0x14: { ushort v; if (!_enc.TryGetValue((d[1] << 16) | (d[2] << 8) | d[3], out v)) v = (ushort)(d[3] == 0 ? 0xAA : 0xA9); r[5] = (byte)(v >> 8); r[6] = (byte)v; break; }
+                case 0x15: _enc[(d[1] << 16) | (d[2] << 8) | d[3]] = (ushort)((d[4] << 8) | d[5]); break;
+                case 0x0C: r[2] = 16; break;
+                case 0x0D: r[2] = (byte)(_macros.Length >> 8); r[3] = (byte)_macros.Length; break;
+                case 0xA0: r[2] = 2; r[4] = 2; break;
+                case 0xA7:
+                    r[3] = 0;
+                    switch (d[1])
+                    {
+                        case 0x01: r[6] = (1 << 2) | (1 << 4) | (1 << 5) | (1 << 7); break;
+                        case 0x05: r[5] = (byte)_debType; r[6] = (byte)_debTime; break;
+                        case 0x06: _debType = d[2]; _debTime = d[3]; break;
+                        case 0x12: r[4] = (byte)(_nkro | 2); break;
+                        case 0x13: _nkro = d[2]; break;
+                        case 0x0D: r[4] = (byte)_rate; r[5] = 0x7F; break;
+                        case 0x0E: _rate = d[2]; break;
+                        case 0x0B: r[4] = (byte)_lpmB; r[5] = (byte)(_lpmB >> 8); r[6] = (byte)_lpmI; r[7] = (byte)(_lpmI >> 8); break;
+                        case 0x0C: _lpmB = d[2] | (d[3] << 8); _lpmI = d[4] | (d[5] << 8); break;
+                        default: r[1] = 0xFF; break;
+                    }
+                    break;
                 default: r[1] = 0xFF; break;
             }
             _reply = r;

@@ -260,13 +260,17 @@ impl Controller {
         if self.demo {
             found = devices::DemoDev::create();
             self.unsupported.push("Razer Kraken V3 · Kraken headsets use a different protocol that RazerLite does not speak yet.".into());
-            if let Some(def) = via::db().values().filter(|d| d.name.starts_with("Keychron V6")).min_by_key(|d| d.pid).cloned() {
+            if let Some(def) = via::db().get(&(0x3434, 0x0250)).or_else(|| via::db().values().filter(|d| d.name.starts_with("Keychron V6")).min_by_key(|d| d.pid)).cloned() {
                 self.others.push(OtherSlot {
                     name: def.name.clone(),
                     vid: def.vid,
                     pid: def.pid,
                     brand: "Keychron",
-                    dev: OtherDev::Via(ViaDev::new(Box::new(via::DemoVia::new()), def, "DEMO-VIA".into())),
+                    dev: OtherDev::Via(ViaDev::new(
+                        Box::new(via::DemoVia::with_matrix(def.rows.unwrap_or(6) as usize, def.cols.unwrap_or(21) as usize)),
+                        def,
+                        "DEMO-VIA".into(),
+                    )),
                     responsive: false,
                 });
             }
@@ -680,6 +684,23 @@ impl Controller {
                     let name = s_("name").unwrap_or_default();
                     let save = b("save").unwrap_or(true);
                     v.set(&name, body.get("value").unwrap_or(&Value::Null), save)
+                }
+                (OtherDev::Via(v), "via-key") => {
+                    let n = |k: &str| body.get(k).and_then(Value::as_u64).unwrap_or(0);
+                    v.set_key(n("layer") as u8, n("row") as u8, n("col") as u8, n("code") as u16)
+                }
+                (OtherDev::Via(v), "via-encoder") => {
+                    let n = |k: &str| body.get(k).and_then(Value::as_u64).unwrap_or(0);
+                    v.set_encoder(n("layer") as u8, n("id") as u8, n("dir") as u8, n("code") as u16)
+                }
+                (OtherDev::Via(v), "via-macros") => {
+                    let macros: Vec<Vec<u8>> = body.get("macros").cloned().and_then(|m| serde_json::from_value(m).ok()).unwrap_or_default();
+                    v.set_macros(macros)
+                }
+                (OtherDev::Via(v), "via-keychron") => v.set_keychron(&s_("setting").unwrap_or_default(), body.get("value").unwrap_or(&Value::Null)),
+                (OtherDev::Via(v), "via-reload") => {
+                    v.load_all();
+                    (true, "Read the keyboard again.".into())
                 }
                 (OtherDev::Scape(sd), "headset") => sd.set(&s_("setting").unwrap_or_default(), body.get("value").unwrap_or(&Value::Null)),
                 _ => (false, "Unknown request for this device.".into()),

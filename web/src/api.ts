@@ -29,6 +29,27 @@ export interface ViaControl {
   value: number | [number, number];
 }
 
+export interface ViaKeyboard {
+  rows: number;
+  cols: number;
+  layers: number;
+  /** layers × rows × cols */
+  keymap: number[];
+  /** per layer, per encoder: [counter-clockwise, clockwise] */
+  encoders: [number, number][][];
+  /** [x, y, w, h, row, col, encoder, r?, rx?, ry?] in key units */
+  keys: number[][];
+  custom: {name: string | null; title: string | null; short: string | null}[];
+  macros: number[][];
+  macroSize: number;
+  keychron: {
+    debounce: {type: number; time: number} | null;
+    nkro: boolean | null;
+    rate: {div: number; mask: number} | null;
+    lpm: {backlight: number; idle: number} | null;
+  };
+}
+
 export interface EqBand {
   type: number;
   freq: number;
@@ -57,7 +78,7 @@ export interface Device {
   key: string;
   name: string;
   brand?: string;
-  via?: {protocol: number; controls: ViaControl[]};
+  via?: {protocol: number; controls: ViaControl[]; keyboard?: ViaKeyboard};
   headset?: HeadsetState;
   type: 'mouse' | 'keyboard' | 'mousemat' | 'accessory' | 'headset';
   connection: string;
