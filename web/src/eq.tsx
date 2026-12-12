@@ -81,6 +81,14 @@ function responseDb(b: EqBand, f: number, fs = 48000): number {
   return 20 * Math.log10(Math.max(1e-9, num / den));
 }
 
+/** Adjust stores an internal preset ID (a random key) where a name would go; show those as "Preset N". */
+export function presetName(p: EqPreset | undefined): string | null {
+  const n = p?.name?.trim();
+  if (!n) return null;
+  const looksLikeId = /^[A-Za-z0-9_-]{12,}$/.test(n) && /\d/.test(n) && /[A-Za-z]/.test(n);
+  return looksLikeId || /^Preset \d$/.test(n) ? null : n;
+}
+
 const logPos = (f: number) => Math.log(f / FMIN) / Math.log(FMAX / FMIN);
 const fromLogPos = (p: number) => FMIN * Math.pow(FMAX / FMIN, p);
 const fmtHz = (f: number) => (f >= 1000 ? `${Math.round(f / 100) / 10} kHz` : `${Math.round(f)} Hz`);
@@ -265,6 +273,7 @@ function EqGraph({bands, selected, disabled, onSelect, onChange, onCommit, onAdd
               drag.current = {i, dx: p.x - xOf(b.freq), dy: p.y - handleY(b)};
               svg.current?.setPointerCapture(e.pointerId);
             }}>
+            <title>{`Band ${i + 1}: ${FILTERS[b.type]?.label ?? 'Peak'}, ${fmtHz(b.freq)}${hasGain(b.type) ? `, ${fmtDb(b.gain)}` : ''}, Q ${b.q.toFixed(2)}`}</title>
             <circle data-handle="1" cx={xOf(b.freq)} cy={handleY(b)} r={on ? 14 : 12} fill="var(--color-accent)" stroke={on ? 'var(--color-text, #fff)' : 'none'} strokeWidth={2.5} />
             <text data-handle="1" x={xOf(b.freq)} y={handleY(b) + 4} fontSize={12} fontWeight={700} textAnchor="middle" fill="var(--color-background, #000)" pointerEvents="none">
               {i + 1}
@@ -289,7 +298,7 @@ function same(a: EqBand[], b: EqBand[]) {
 
 export function EqEditor({slot, preset, disabled, deviceKey, run}: {slot: number; preset: EqPreset | undefined; disabled: boolean; deviceKey: string; run: Run}) {
   const stored = preset?.bands ?? [];
-  const storedName = preset?.name ?? `Preset ${slot}`;
+  const storedName = presetName(preset) ?? `Preset ${slot}`;
   const [bands, setBands] = useState<EqBand[]>(stored);
   const [name, setName] = useState(storedName);
   const [selected, setSelected] = useState<number | null>(null);
@@ -391,7 +400,7 @@ export function EqEditor({slot, preset, disabled, deviceKey, run}: {slot: number
     <VStack gap={4}>
       <EqGraph bands={bands} selected={selected} disabled={disabled} onSelect={setSelected} onChange={setBand} onCommit={commit} onAdd={add} onRemove={remove} />
       <Text type="supporting" color="secondary" justify="center">
-        Drag a point to change frequency and gain · scroll on it to make it wider or narrower · double-click to add a band · Delete removes it
+        Each numbered point is one EQ band (up to 5) · drag it to change frequency and gain · scroll on it to make it wider or narrower · double-click to add a band · Delete removes it
       </Text>
 
       {sel && selected != null ? (

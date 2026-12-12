@@ -15,7 +15,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Mic, MicOff } from "lucide-react";
 import type { Device, ViaControl } from "./api";
 import { PageHeader, PageGrid, Wide, Section, ColorRow, type Run } from "./App";
-import { EqEditor } from "./eq";
+import { EqEditor, presetName } from "./eq";
 
 // ---------------------------------------------------------------- VIA helpers
 
@@ -371,11 +371,7 @@ export function HeadsetAudioPage({
                   <SegmentedControlItem
                     key={n}
                     value={String(n)}
-                    label={
-                      h.eq?.[n - 1]
-                        ? `${n} · ${h.eq[n - 1].name}`
-                        : `Preset ${n}`
-                    }
+                    label={presetName(h.eq?.[n - 1]) ? `Preset ${n} · ${presetName(h.eq?.[n - 1])}` : `Preset ${n}`}
                   />
                 ))}
               </SegmentedControl>
