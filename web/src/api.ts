@@ -19,9 +19,33 @@ export interface Zone {
   direction: number;
 }
 
+export interface ViaControl {
+  name: string;
+  label: string | null;
+  group: string;
+  type: 'range' | 'dropdown' | 'color' | 'toggle' | string;
+  options: unknown;
+  showIf: string | null;
+  value: number | [number, number];
+}
+
+export interface HeadsetState {
+  connected: boolean;
+  eqSlot: number;
+  lightOn: boolean;
+  micMuted: boolean;
+  boomMic: boolean;
+  sidetone: number;
+  noiseCancelling: boolean;
+  viaDongle: boolean;
+}
+
 export interface Device {
   key: string;
   name: string;
+  brand?: string;
+  via?: {protocol: number; controls: ViaControl[]};
+  headset?: HeadsetState;
   type: 'mouse' | 'keyboard' | 'mousemat' | 'accessory' | 'headset';
   connection: string;
   pid: string;

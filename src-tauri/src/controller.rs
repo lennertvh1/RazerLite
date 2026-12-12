@@ -2,6 +2,8 @@
 //! the UI and the button hook only post work to it.
 
 use crate::devices::{self, Device, Params, Zone};
+use crate::fractal::{self, ScapeDev};
+use crate::via::{self, ViaDev};
 use crate::input::{self, ActionKind, KeyCombo, MouseBtn};
 use crate::report::RazerRgb;
 use crate::settings::{self, Settings};
@@ -84,6 +86,72 @@ impl Slot {
     }
 }
 
+/// Non-Razer devices: Keychron (VIA) keyboards and the Fractal Scape headset.
+enum OtherDev {
+    Via(ViaDev),
+    Scape(ScapeDev),
+}
+
+struct OtherSlot {
+    dev: OtherDev,
+    responsive: bool,
+    vid: u16,
+    pid: u16,
+    name: String,
+    brand: &'static str,
+}
+
+impl OtherSlot {
+    fn key(&self) -> &str {
+        match &self.dev {
+            OtherDev::Via(v) => v.key(),
+            OtherDev::Scape(s) => s.key(),
+        }
+    }
+    fn broken(&self) -> bool {
+        match &self.dev {
+            OtherDev::Via(v) => v.broken(),
+            OtherDev::Scape(s) => s.broken(),
+        }
+    }
+    fn refresh(&mut self) {
+        self.responsive = match &mut self.dev {
+            OtherDev::Via(v) => v.refresh(),
+            OtherDev::Scape(s) => s.refresh() && s.state.connected,
+        };
+    }
+    fn json(&self) -> Value {
+        let (typ, connection, battery, firmware) = match &self.dev {
+            OtherDev::Via(v) => ("keyboard", "Wired".to_string(), -1, v.firmware.clone()),
+            OtherDev::Scape(s) => (
+                "headset",
+                if s.via_dongle { "Wireless · 2.4 GHz".to_string() } else { "Wired".to_string() },
+                if s.state.connected { s.state.battery } else { -1 },
+                s.firmware.clone(),
+            ),
+        };
+        let mut j = json!({
+            "key": self.key(), "name": self.name, "brand": self.brand, "type": typ, "connection": connection,
+            "pid": format!("{:04X}", self.pid), "vid": format!("{:04X}", self.vid), "responsive": self.responsive, "firmware": firmware,
+            "battery": battery, "charging": false,
+            "caps": { "dpi": false, "dpiMax": 0, "stages": false, "polling": false, "pollRates": [], "idle": false, "battery": typ == "headset" },
+            "dpi": 0, "stages": [], "activeStage": 1, "polling": 0, "idleSeconds": -1, "zones": [],
+        });
+        match &self.dev {
+            OtherDev::Via(v) => j["via"] = v.json(),
+            OtherDev::Scape(s) => j["headset"] = s.json(),
+        }
+        j
+    }
+}
+
+fn other_key(prefix: &str, pid: u16, path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("{prefix}{pid:04X}@{:08X}", h.finish() as u32)
+}
+
 /// What the button hook needs, readable without waiting for the worker.
 #[derive(Clone, Default)]
 pub struct ButtonMap {
@@ -97,6 +165,7 @@ pub struct Controller {
     host: Host,
     hid: Option<hidapi::HidApi>,
     slots: Vec<Slot>,
+    others: Vec<OtherSlot>,
     unsupported: Vec<String>,
     error: Option<String>,
     last_paths: String,
@@ -118,6 +187,7 @@ pub fn start(demo: bool, host: Host, buttons: Arc<RwLock<ButtonMap>>) -> Engine 
                 host,
                 hid: None,
                 slots: Vec::new(),
+                others: Vec::new(),
                 unsupported: Vec::new(),
                 error: None,
                 last_paths: String::new(),
@@ -170,21 +240,45 @@ impl Controller {
             return "demo".into();
         }
         let Some(api) = self.hid() else { return String::new() };
-        let mut paths: Vec<String> = api.device_list().filter(|d| d.vendor_id() == devices::RAZER_VID).map(|d| d.path().to_string_lossy().into_owned()).collect();
+        let mut paths: Vec<String> = api
+            .device_list()
+            .filter(|d| [devices::RAZER_VID, via::KEYCHRON_VID, fractal::FRACTAL_VID].contains(&d.vendor_id()))
+            .map(|d| d.path().to_string_lossy().into_owned())
+            .collect();
         paths.sort();
         paths.join("|")
     }
 
     fn discover(&mut self) {
         self.slots.clear();
+        self.others.clear();
         self.unsupported.clear();
         self.error = None;
         let mut found: Vec<Box<dyn Device>> = Vec::new();
         if self.demo {
             found = devices::DemoDev::create();
             self.unsupported.push("Razer Kraken V3 · Kraken headsets use a different protocol that RazerLite does not speak yet.".into());
+            if let Some(def) = via::db().values().filter(|d| d.name.starts_with("Keychron V6")).min_by_key(|d| d.pid).cloned() {
+                self.others.push(OtherSlot {
+                    name: def.name.clone(),
+                    vid: def.vid,
+                    pid: def.pid,
+                    brand: "Keychron",
+                    dev: OtherDev::Via(ViaDev::new(Box::new(via::DemoVia::new()), def, "DEMO-VIA".into())),
+                    responsive: false,
+                });
+            }
+            self.others.push(OtherSlot {
+                name: "Fractal Design Scape".into(),
+                vid: fractal::FRACTAL_VID,
+                pid: fractal::DONGLE_PID,
+                brand: "Fractal Design",
+                dev: OtherDev::Scape(ScapeDev::new(Box::new(fractal::DemoScape::new()), "DEMO-SCAPE".into(), true)),
+                responsive: false,
+            });
         } else if self.hid().is_some() {
             let api = self.hid.take().expect("hid");
+            self.discover_others(&api);
             let mut by_pid: HashMap<u16, Vec<hidapi::DeviceInfo>> = HashMap::new();
             for d in api.device_list().filter(|d| d.vendor_id() == devices::RAZER_VID) {
                 by_pid.entry(d.product_id()).or_default().push(d.clone());
@@ -229,7 +323,7 @@ impl Controller {
                     }
                 }
             }
-            if permission_denied && found.is_empty() {
+            if permission_denied && found.is_empty() && self.others.is_empty() {
                 self.error = Some(permission_hint());
             }
             self.hid = Some(api);
@@ -266,6 +360,9 @@ impl Controller {
             }
             self.slots.push(slot);
         }
+        for o in self.others.iter_mut() {
+            o.refresh();
+        }
         self.slots.sort_by(|a, b| (type_rank(&a.dev.spec().typ), &a.dev.spec().name).cmp(&(type_rank(&b.dev.spec().typ), &b.dev.spec().name)));
         settings::log(&format!(
             "devices: {}",
@@ -273,6 +370,52 @@ impl Controller {
         ));
         self.last_paths = self.path_set();
         self.update_tray();
+    }
+
+    fn discover_others(&mut self, api: &hidapi::HidApi) {
+        let mut seen_scape = false;
+        for d in api.device_list() {
+            let path = d.path().to_string_lossy().into_owned();
+            if d.vendor_id() == via::KEYCHRON_VID && d.usage_page() == via::RAW_USAGE_PAGE && d.usage() == via::RAW_USAGE {
+                match via::db().get(&(d.vendor_id(), d.product_id())).cloned() {
+                    Some(def) => match api.open_path(d.path()) {
+                        Ok(h) => self.others.push(OtherSlot {
+                            name: def.name.clone(),
+                            vid: def.vid,
+                            pid: def.pid,
+                            brand: "Keychron",
+                            dev: OtherDev::Via(ViaDev::new(Box::new(h), def, other_key("VIA", d.product_id(), &path))),
+                            responsive: false,
+                        }),
+                        Err(e) => settings::log(&format!("keychron open failed: {e}")),
+                    },
+                    None => self.unsupported.push(format!(
+                        "{} (3434:{:04X}) · no VIA definition for this model yet",
+                        d.product_string().unwrap_or("Keychron keyboard"),
+                        d.product_id()
+                    )),
+                }
+            }
+            if d.vendor_id() == fractal::FRACTAL_VID
+                && d.usage_page() == fractal::USAGE_PAGE
+                && d.usage() == fractal::USAGE
+                && (d.product_id() == fractal::HEADSET_PID || d.product_id() == fractal::DONGLE_PID)
+                && !seen_scape
+            {
+                if let Ok(h) = api.open_path(d.path()) {
+                    seen_scape = true;
+                    let dongle = d.product_id() == fractal::DONGLE_PID;
+                    self.others.push(OtherSlot {
+                        name: "Fractal Design Scape".into(),
+                        vid: d.vendor_id(),
+                        pid: d.product_id(),
+                        brand: "Fractal Design",
+                        dev: OtherDev::Scape(ScapeDev::new(Box::new(h), other_key("FD", d.product_id(), &path), dongle)),
+                        responsive: false,
+                    });
+                }
+            }
+        }
     }
 
     fn on_connected(&mut self, s: &mut Slot) {
@@ -310,7 +453,7 @@ impl Controller {
         self.tick += 1;
         if self.tick % 2 == 0 {
             let ps = self.path_set();
-            if ps != self.last_paths || self.slots.iter().any(|s| s.dev.broken()) {
+            if ps != self.last_paths || self.slots.iter().any(|s| s.dev.broken()) || self.others.iter().any(|o| o.broken()) {
                 self.discover();
                 return;
             }
@@ -333,6 +476,12 @@ impl Controller {
             }
             self.slots[i] = s;
         }
+        for o in self.others.iter_mut() {
+            // Headsets go to sleep and wake up; check every ~15 s, battery included.
+            if matches!(o.dev, OtherDev::Scape(_)) && self.tick % 5 == 0 {
+                o.refresh();
+            }
+        }
         if changed || self.tick % 20 == 0 {
             self.update_tray();
         }
@@ -341,8 +490,11 @@ impl Controller {
     fn update_tray(&self) {
         let text = match self.slots.iter().find(|s| s.ready() && s.battery >= 0) {
             Some(m) => format!("RazerLite · {} · {}%{}", m.dev.spec().name, m.battery, if m.charging == 1 { " charging" } else { "" }),
-            None if self.slots.is_empty() => "RazerLite · no devices".into(),
-            None => format!("RazerLite · {} device{}", self.slots.len(), if self.slots.len() == 1 { "" } else { "s" }),
+            None if self.slots.is_empty() && self.others.is_empty() => "RazerLite · no devices".into(),
+            None => {
+                let n = self.slots.len() + self.others.len();
+                format!("RazerLite · {n} device{}", if n == 1 { "" } else { "s" })
+            }
         };
         (self.host.tray_text)(text);
     }
@@ -421,6 +573,8 @@ impl Controller {
             })
             .collect();
 
+        let mut devices = devices;
+        devices.extend(self.others.iter().map(|o| o.json()));
         let map = self.buttons.read().map(|b| b.clone()).unwrap_or_default();
         let mut btns = Map::new();
         for b in MouseBtn::ALL {
@@ -450,10 +604,13 @@ impl Controller {
         match path {
             "reconnect" => {
                 self.discover();
-                return if self.slots.is_empty() {
+                return if self.slots.is_empty() && self.others.is_empty() {
                     (false, self.error.clone().unwrap_or("No supported Razer devices found.".into()))
                 } else {
-                    (true, format!("Found {} device{}.", self.slots.len(), if self.slots.len() == 1 { "" } else { "s" }))
+                    {
+                        let n = self.slots.len() + self.others.len();
+                        (true, format!("Found {n} device{}.", if n == 1 { "" } else { "s" }))
+                    }
                 };
             }
             "options" => {
@@ -490,6 +647,18 @@ impl Controller {
         }
 
         let key = s_("device").unwrap_or_default();
+        if let Some(o) = self.others.iter_mut().find(|o| o.key() == key) {
+            let r = match (&mut o.dev, path) {
+                (OtherDev::Via(v), "via") => {
+                    let name = s_("name").unwrap_or_default();
+                    let save = b("save").unwrap_or(true);
+                    v.set(&name, body.get("value").unwrap_or(&Value::Null), save)
+                }
+                (OtherDev::Scape(sd), "headset") => sd.set(&s_("setting").unwrap_or_default(), body.get("value").unwrap_or(&Value::Null)),
+                _ => (false, "Unknown request for this device.".into()),
+            };
+            return r;
+        }
         let Some(idx) = self.slots.iter().position(|s| s.dev.key() == key) else {
             return (false, "That device isn't connected anymore.".into());
         };

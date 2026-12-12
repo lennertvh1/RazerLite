@@ -4,9 +4,11 @@
   - `src-tauri/csrc/openrazer/` holds OpenRazer's `razerchromacommon.c`, `razerchromacommon.h`, `razercommon.h` and `compat.h`, unchanged, compiled into the cross-platform app.
   - `src/Chroma.g.cs` is translated from `driver/razerchromacommon.c` by `tools/transpile_chroma.py`.
   - `src/devices.json` is generated from the OpenRazer drivers and daemon by `tools/gen_devices.py`.
+- **VIA keyboard definitions** (GPL-3.0), https://github.com/the-via/keyboards — `src-tauri/src/via_devices.json` is generated from the Keychron definitions in `v3/keychron` by `tools/gen_via.py`.
+- **Fractal Design Scape**: the headset's HID commands were learned from how Fractal's Adjust Pro web app talks to it, for interoperability. No Fractal code is included.
 - **Astryx** (MIT), https://github.com/facebook/astryx — UI components and the neutral theme the RazerLite theme extends.
 - **Tauri** (MIT/Apache-2.0), **hidapi** (BSD/GPL, used under the BSD licence) and other Rust crates listed in `src-tauri/Cargo.lock`.
 - **React** (MIT), **Lucide** icons (ISC), **Vite** (MIT), **vite-plugin-singlefile** (MIT).
 
 RazerLite as a whole is distributed under the GPL-3.0-or-later.
-Razer, DeathAdder, BlackWidow and other product names are trademarks of Razer Inc. RazerLite is not affiliated with Razer.
+Razer, DeathAdder, BlackWidow and other product names are trademarks of Razer Inc.; Keychron is a trademark of Keychron; Fractal Design and Scape are trademarks of Fractal Design. RazerLite is not affiliated with any of them.

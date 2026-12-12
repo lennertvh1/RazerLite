@@ -10,6 +10,8 @@ A small, fast replacement for Razer Synapse on Windows. One portable `.exe`, no 
 
 It supports 284 Razer mice, keyboards (including Blade laptops), mouse mats and accessories, using the device list and protocol details of the [OpenRazer](https://github.com/openrazer/openrazer) project. Kraken headsets are recognised but not supported yet.
 
+The cross-platform app also handles **Keychron keyboards** with QMK/VIA firmware (lighting: effect, brightness, speed, colour) and the **Fractal Design Scape** headset (battery, EQ preset, sidetone, mic noise cancelling, lighting on/off). The classic exe stays Razer-only.
+
 ## Install
 
 Download from the [latest release](https://github.com/lennertvh1/RazerLite/releases/latest):
@@ -19,7 +21,7 @@ Download from the [latest release](https://github.com/lennertvh1/RazerLite/relea
 | Windows | `RazerLite_x.y.z_x64-setup.exe` | Installs for your user only, no admin needed. |
 | Windows (portable) | `RazerLite.exe` | The classic single-file version; put it in a folder you own so it can update itself. |
 | macOS | `RazerLite_x.y.z_universal.dmg` | Apple Silicon and Intel. The app isn't signed: the first time, right-click it and choose *Open*. |
-| Linux | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) or `.AppImage` | The packages add a udev rule so RazerLite can reach your devices without root. |
+| Linux | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) or `.AppImage` | The packages add a udev rule so RazerLite can reach your Razer, Keychron and Fractal devices without root. |
 
 Quit or uninstall Razer Synapse first. Windows SmartScreen may warn because RazerLite isn't signed: choose *More info → Run anyway*.
 

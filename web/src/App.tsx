@@ -44,10 +44,11 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import {getState, post, type AppState, type ButtonId, type Device, type Zone} from './api';
+import {ViaLightingPage, HeadsetAudioPage} from './others';
 import {comboFromEvent, prettyCombo} from './keys';
 
-type Page = 'performance' | 'lighting' | 'buttons' | 'power' | 'settings';
-type Run = (path: string, body?: object, quiet?: boolean) => Promise<boolean>;
+type Page = 'performance' | 'lighting' | 'audio' | 'buttons' | 'power' | 'settings';
+export type Run = (path: string, body?: object, quiet?: boolean) => Promise<boolean>;
 
 const MIN_DPI = 100;
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -68,11 +69,14 @@ const iconTile = {
 
 const TYPE_ICON = {mouse: Mouse, keyboard: Keyboard, mousemat: RectangleHorizontal, headset: Headphones, accessory: Box};
 
+const shortName = (d: Device) => d.name.replace(/^Razer /, '').replace(/^Fractal Design /, 'Fractal ');
+
 function pagesFor(d: Device | undefined): Page[] {
   const pages: Page[] = [];
   if (d && (d.caps.dpi || d.caps.stages || d.caps.polling)) pages.push('performance');
-  if (d && d.zones.length > 0) pages.push('lighting');
-  if (d && d.type === 'mouse') pages.push('buttons');
+  if (d && (d.zones.length > 0 || (d.via?.controls.length ?? 0) > 0)) pages.push('lighting');
+  if (d && d.headset) pages.push('audio');
+  if (d && d.type === 'mouse' && !d.brand) pages.push('buttons');
   if (d && (d.caps.battery || d.caps.idle)) pages.push('power');
   return pages;
 }
@@ -139,6 +143,7 @@ export default function App() {
   const pageNav: {id: Page; label: string; icon: typeof Gauge}[] = [
     {id: 'performance', label: 'Performance', icon: Gauge},
     {id: 'lighting', label: 'Lighting', icon: Sparkles},
+    {id: 'audio', label: 'Audio', icon: Headphones},
     {id: 'buttons', label: 'Buttons', icon: MousePointerClick},
     {id: 'power', label: 'Power', icon: BatteryMedium},
   ];
@@ -154,7 +159,7 @@ export default function App() {
             RazerLite
           </Heading>
           <Text type="supporting" color="secondary">
-            Synapse, minus the bloat
+            Razer, Keychron & Fractal
           </Text>
         </VStack>
       </HStack>
@@ -187,7 +192,7 @@ export default function App() {
       {device && devicePages.length > 0 && (
         <VStack gap={1}>
           <Text type="label" color="secondary" style={{paddingInline: 'var(--spacing-3)'}}>
-            {device.name.replace(/^Razer /, '')}
+            {shortName(device)}
           </Text>
           <List density="balanced">
             {pageNav
@@ -226,7 +231,7 @@ export default function App() {
           {state?.demo && <Badge label="Demo mode" variant="warning" />}
           {state?.update?.isDevBuild && <Badge label="Development build" variant="orange" />}
           <Text type="supporting" color="secondary">
-            v{state?.version ?? '…'} · not affiliated with Razer
+            v{state?.version ?? '…'} · not affiliated with Razer, Keychron or Fractal
           </Text>
         </VStack>
       </StackItem>
@@ -248,7 +253,9 @@ export default function App() {
             <UpdateBanner state={state} run={run} />
             <StatusBanner state={state} device={device} loadError={loadError} onRetry={() => run('reconnect')} />
             {state && device && effectivePage === 'performance' && <PerformancePage key={device.key} device={device} run={run} />}
-            {state && device && effectivePage === 'lighting' && <LightingPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'lighting' && !device.via && <LightingPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'lighting' && device.via && <ViaLightingPage key={device.key} device={device} run={run} />}
+            {state && device && effectivePage === 'audio' && <HeadsetAudioPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'power' && <PowerPage key={device.key} device={device} run={run} />}
             {state && device && effectivePage === 'buttons' && <ButtonsPage state={state} device={device} run={run} />}
             {state && effectivePage === 'settings' && <SettingsPage state={state} run={run} />}
@@ -269,7 +276,7 @@ function DeviceCard({device: d, isSelected, onSelect}: {device: Device; isSelect
           <StatusDot variant={ok ? 'success' : 'warning'} label={ok ? 'Connected' : 'Not responding'} isPulsing={!ok} />
           <StackItem size="fill">
             <Text weight="semibold" maxLines={1}>
-              {d.name.replace(/^Razer /, '')}
+              {shortName(d)}
             </Text>
           </StackItem>
           <Icon icon={TYPE_ICON[d.type] ?? Box} size="sm" color={isSelected ? 'accent' : 'secondary'} />
@@ -298,7 +305,7 @@ function DeviceCard({device: d, isSelected, onSelect}: {device: Device; isSelect
   );
 }
 
-function PageHeader({title, description, device}: {title: string; description: string; device?: Device}) {
+export function PageHeader({title, description, device}: {title: string; description: string; device?: Device}) {
   return (
     <VStack gap={1}>
       {device && (
@@ -312,7 +319,7 @@ function PageHeader({title, description, device}: {title: string; description: s
   );
 }
 
-function Section({title, description, end, children}: {title: string; description?: ReactNode; end?: ReactNode; children: ReactNode}) {
+export function Section({title, description, end, children}: {title: string; description?: ReactNode; end?: ReactNode; children: ReactNode}) {
   return (
     <Card padding={6}>
       <VStack gap={5}>
@@ -826,7 +833,7 @@ function ZoneCard({zone, disabled, run}: {zone: Zone; disabled: boolean; run: Ru
   );
 }
 
-function ColorRow({label, value, disabled, onChange}: {label: string; value: string; disabled: boolean; onChange: (hex: string, delay: number) => void}) {
+export function ColorRow({label, value, disabled, onChange}: {label: string; value: string; disabled: boolean; onChange: (hex: string, delay: number) => void}) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
@@ -1080,7 +1087,7 @@ function PowerPage({device, run}: {device: Device; run: Run}) {
 
   return (
     <VStack gap={6}>
-      <PageHeader device={device} title="Power" description="Battery and sleep behaviour for wireless use." />
+      <PageHeader device={device} title="Power" description={device.headset ? 'Battery level of the headset.' : 'Battery and sleep behaviour for wireless use.'} />
       {device.caps.battery && (
         <Section
           title="Battery"

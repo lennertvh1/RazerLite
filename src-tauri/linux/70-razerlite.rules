@@ -1,6 +1,9 @@
-# RazerLite: let the signed-in user talk to Razer devices.
+# RazerLite: let the signed-in user talk to Razer, Keychron and Fractal devices.
 #  - hidraw: settings (DPI, polling rate, lighting, battery)
 #  - input + uinput: button remapping
 KERNEL=="hidraw*", ATTRS{idVendor}=="1532", TAG+="uaccess"
+# Keychron (VIA) keyboards and the Fractal Design Scape headset
+KERNEL=="hidraw*", ATTRS{idVendor}=="3434", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="36bc", TAG+="uaccess"
 SUBSYSTEM=="input", ATTRS{idVendor}=="1532", TAG+="uaccess"
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

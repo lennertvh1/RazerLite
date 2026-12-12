@@ -3,10 +3,13 @@
 mod chroma_ffi;
 mod controller;
 mod devices;
+mod fractal;
+mod hidio;
 mod input;
 mod report;
 mod settings;
 mod updater;
+mod via;
 
 use controller::{ButtonMap, Engine, Host};
 use serde_json::{json, Value};
