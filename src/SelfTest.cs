@@ -54,7 +54,50 @@ namespace RazerLite
             }
             Console.WriteLine(devices + " devices, " + ok + " steps built, " + fail + " failed");
             foreach (var kv in failures.OrderByDescending(x => x.Value)) Console.WriteLine("  " + kv.Value + "x " + kv.Key);
+            fail += OthersTest();
             return fail == 0 ? 0 : 1;
+        }
+
+        /// <summary>Talks VIA and the Scape protocol to the simulated devices, and loads every VIA definition.</summary>
+        static int OthersTest()
+        {
+            var errors = new List<string>();
+            Action<bool, string> check = (c, m) => { if (!c) errors.Add(m); };
+            int defs = ViaDef.All.Count, lit = ViaDef.All.Values.Count(d => d.Controls.Any(c => c.Name == "id_qmk_rgb_matrix_effect"));
+            check(defs >= 100 && lit >= 90, "VIA definitions: " + defs + "/" + lit);
+            var devs = OtherDevices.Demo();
+            var kb = devs.OfType<ViaKeyboard>().FirstOrDefault();
+            var hs = devs.OfType<ScapeHeadset>().FirstOrDefault();
+            check(kb != null && hs != null, "demo devices missing");
+            if (kb != null)
+            {
+                kb.Refresh();
+                check(kb.Responsive, "keyboard not responding");
+                var r1 = kb.Handle("/api/via", new Dictionary<string, object> { { "name", "id_qmk_rgb_matrix_color" }, { "value", new System.Collections.ArrayList { 10, 200 } } });
+                var r2 = kb.Handle("/api/via", new Dictionary<string, object> { { "name", "id_qmk_rgb_matrix_brightness" }, { "value", 77 }, { "save", false } });
+                check(r1.Ok && r2.Ok, "VIA set failed");
+                kb.Refresh();
+                var j = new Dictionary<string, object>();
+                kb.Fill(j);
+                var cs = (List<object>)((Dictionary<string, object>)j["via"])["controls"];
+                Func<string, object> val = n => ((Dictionary<string, object>)cs.First(c => (string)((Dictionary<string, object>)c)["name"] == n))["value"];
+                check(Convert.ToInt32(val("id_qmk_rgb_matrix_brightness")) == 77, "VIA brightness round trip");
+                var col = (int[])val("id_qmk_rgb_matrix_color");
+                check(col[0] == 10 && col[1] == 200, "VIA colour round trip");
+            }
+            if (hs != null)
+            {
+                hs.Refresh();
+                check(hs.Responsive && hs.Battery == 82 && hs.Firmware == "1.2.7", "Scape state");
+                check(ScapeHeadset.LevelFromCode(55) == 10 && ScapeHeadset.CodeFromLevel(100) == 100 && ScapeHeadset.CodeFromLevel(0) == 0, "sidetone codes");
+                check(hs.Handle("/api/headset", new Dictionary<string, object> { { "setting", "sidetone" }, { "value", 70 } }).Ok && ScapeHeadset.LevelFromCode(hs.SidetoneCode) == 70, "sidetone up");
+                check(hs.Handle("/api/headset", new Dictionary<string, object> { { "setting", "sidetone" }, { "value", 0 } }).Ok && hs.SidetoneCode == 0, "sidetone off");
+                check(hs.Handle("/api/headset", new Dictionary<string, object> { { "setting", "eq" }, { "value", 2 } }).Ok, "eq");
+                hs.Refresh();
+                check(hs.EqSlot == 2, "eq round trip");
+            }
+            Console.WriteLine("Keychron/Fractal: " + defs + " VIA definitions, " + (errors.Count == 0 ? "protocol OK" : string.Join("; ", errors.ToArray())));
+            return errors.Count;
         }
     }
 }

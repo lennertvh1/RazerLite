@@ -106,6 +106,8 @@ namespace RazerLite
         public int FeatureLength;
         public ushort UsagePage;
         public ushort Usage;
+        public int InputLength;
+        public int OutputLength;
     }
 
     internal static class HidEnumerator
@@ -166,6 +168,8 @@ namespace RazerLite
                             info.FeatureLength = caps.FeatureReportByteLength;
                             info.UsagePage = caps.UsagePage;
                             info.Usage = caps.Usage;
+                            info.InputLength = caps.InputReportByteLength;
+                            info.OutputLength = caps.OutputReportByteLength;
                             NativeHid.HidD_FreePreparsedData(pp);
                         }
                         result.Add(info);

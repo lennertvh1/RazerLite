@@ -57,7 +57,7 @@ jobs:
         run: |
           if not exist build mkdir build
           copy /y web\dist\index.html build\index.html
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /nowarn:649 /win32icon:app.ico /out:build\RazerLite.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Core.dll /resource:build\index.html,RazerLite.index.html /resource:src\devices.json,RazerLite.devices.json src\*.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /nowarn:649 /win32icon:app.ico /out:build\RazerLite.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Core.dll /resource:build\index.html,RazerLite.index.html /resource:src\devices.json,RazerLite.devices.json /resource:src-tauri\src\via_devices.json,RazerLite.via_devices.json src\*.cs
 
       - name: Self-test (every protocol step of every device)
         shell: pwsh

@@ -87,7 +87,7 @@ impl ScapeDev {
         out[1..1 + payload.len()].copy_from_slice(payload);
         let (t, c) = (payload[0], payload[1]);
         // hidapi puts the report id first for numbered reports; accept either layout.
-        let strip = |r: &[u8]| -> Vec<u8> { if r.first() == Some(&REPORT_ID) && r.get(1) == Some(&t) { r[1..].to_vec() } else { r.to_vec() } };
+        let strip = |r: &[u8]| -> Vec<u8> { if r.len() > 2 && r[1] == t && r[2] == c { r[1..].to_vec() } else { r.to_vec() } };
         let r = request(self.hid.as_mut(), &out, REPORT_LEN, Duration::from_millis(1000), |r| {
             let d = strip(r);
             d.len() > 3 && d[0] == t && d[1] == c

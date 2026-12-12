@@ -112,6 +112,7 @@ namespace RazerLite
         int _tickQueued, _tick;
 
         List<Slot> _slots = new List<Slot>();
+        List<IOtherDevice> _others = new List<IOtherDevice>();
         List<string> _unsupported = new List<string>();
         string _error;
         string _lastPathSet = "";
@@ -149,7 +150,9 @@ namespace RazerLite
         void Discover()
         {
             foreach (var s in _slots) s.Dev.Dispose();
+            foreach (var o in _others) o.Dispose();
             _slots = new List<Slot>();
+            _others = new List<IOtherDevice>();
             try
             {
                 List<IRazerDevice> devs;
@@ -167,8 +170,12 @@ namespace RazerLite
                     if (slot.Responsive) OnConnected(slot);
                 }
                 _slots = _slots.OrderBy(s => TypeOrder(s.Spec.Type)).ThenBy(s => s.Spec.Name).ToList();
+                try { _others = _demo ? OtherDevices.Demo() : OtherDevices.Discover(_unsupported); }
+                catch (Exception ex) { Log.Write("other devices: " + ex.Message); }
+                foreach (var o in _others) { try { o.Refresh(); } catch (Exception ex) { Log.Write(o.Name + ": " + ex.Message); } }
                 _error = null;
-                Log.Write("devices: " + string.Join(", ", _slots.Select(s => s.Spec.Name + " " + s.Spec.Pid.ToString("X4") + (s.Responsive ? "" : " (asleep)")).ToArray()));
+                Log.Write("devices: " + string.Join(", ", _slots.Select(s => s.Spec.Name + " " + s.Spec.Pid.ToString("X4") + (s.Responsive ? "" : " (asleep)"))
+                    .Concat(_others.Select(o => o.Name + " " + o.Pid.ToString("X4") + (o.Responsive ? "" : " (not responding)"))).ToArray()));
             }
             catch (Exception ex)
             {
@@ -184,7 +191,7 @@ namespace RazerLite
         string PathSet()
         {
             if (_demo) return "demo";
-            try { return string.Join("|", HidEnumerator.List(RazerDevice.VID).Select(i => i.Path).OrderBy(p => p).ToArray()); }
+            try { return string.Join("|", HidEnumerator.List(RazerDevice.VID).Select(i => i.Path).Concat(OtherDevices.Paths()).OrderBy(p => p).ToArray()); }
             catch { return ""; }
         }
 
@@ -249,8 +256,11 @@ namespace RazerLite
             if (_tick % 2 == 0)
             {
                 var ps = PathSet();
-                if (ps != _lastPathSet || _slots.Any(s => s.Dev.Broken)) { Discover(); return; }
+                if (ps != _lastPathSet || _slots.Any(s => s.Dev.Broken) || _others.Any(o => o.Broken)) { Discover(); return; }
             }
+            // Headsets sleep and wake; check them every ~15 s (battery included).
+            if (_tick % 5 == 0)
+                foreach (var o in _others.Where(o => o.Type == "headset")) { try { o.Refresh(); } catch (Exception ex) { Log.Write(o.Name + ": " + ex.Message); } }
             foreach (var s in _slots)
             {
                 if (!s.Responsive)
@@ -267,7 +277,11 @@ namespace RazerLite
         {
             var m = _slots.FirstOrDefault(s => s.Ready && s.Battery >= 0);
             if (m != null) TrayText("RazerLite · " + m.Spec.Name + " · " + m.Battery + "%" + (m.Charging == 1 ? " charging" : ""));
-            else TrayText(_slots.Count == 0 ? "RazerLite · no devices" : "RazerLite · " + _slots.Count + " device" + (_slots.Count == 1 ? "" : "s"));
+            else
+            {
+                int n = _slots.Count + _others.Count;
+                TrayText(n == 0 ? "RazerLite · no devices" : "RazerLite · " + n + " device" + (n == 1 ? "" : "s"));
+            }
         }
 
         Slot Find(Dictionary<string, object> body)
@@ -356,6 +370,24 @@ namespace RazerLite
                 });
             }
 
+            foreach (var o in _others)
+            {
+                var j = new Dictionary<string, object>
+                {
+                    { "key", o.Key }, { "name", o.Name }, { "brand", o.Brand }, { "type", o.Type }, { "connection", o.Connection },
+                    { "pid", o.Pid.ToString("X4") }, { "vid", o.Vid.ToString("X4") }, { "responsive", o.Responsive }, { "firmware", o.Firmware },
+                    { "battery", o.Battery }, { "charging", false },
+                    { "caps", new Dictionary<string, object>
+                        {
+                            { "dpi", false }, { "dpiMax", 0 }, { "stages", false }, { "polling", false }, { "pollRates", new int[0] },
+                            { "idle", false }, { "battery", o.Type == "headset" },
+                        } },
+                    { "dpi", 0 }, { "stages", new int[0] }, { "activeStage", 1 }, { "polling", 0 }, { "idleSeconds", -1 }, { "zones", new object[0] },
+                };
+                o.Fill(j);
+                devices.Add(j);
+            }
+
             var btns = new Dictionary<string, object>();
             var acts = _acts; var combos = _combos;
             foreach (MouseBtn b in Enum.GetValues(typeof(MouseBtn)))
@@ -381,11 +413,20 @@ namespace RazerLite
         // ------------------------------------------------------------ API (Dev thread)
         public ApiResult Handle(string path, Dictionary<string, object> body)
         {
+            object dk;
+            if (body.TryGetValue("device", out dk))
+            {
+                var other = _others.FirstOrDefault(o => o.Key == Convert.ToString(dk));
+                if (other != null) return other.Handle(path, body);
+            }
             switch (path)
             {
                 case "/api/reconnect":
                     Discover();
-                    return _slots.Count > 0 ? new ApiResult(true, "Found " + _slots.Count + " device" + (_slots.Count == 1 ? "" : "s") + ".") : new ApiResult(false, "No supported Razer devices found.");
+                    {
+                        int n = _slots.Count + _others.Count;
+                        return n > 0 ? new ApiResult(true, "Found " + n + " device" + (n == 1 ? "" : "s") + ".") : new ApiResult(false, "No supported devices found.");
+                    }
                 case "/api/options":
                     if (body.ContainsKey("autostart")) SetAutostart(ToBool(body["autostart"]));
                     if (body.ContainsKey("reapply")) _cfg.Set("opt.reapply", ToBool(body["reapply"]));
@@ -645,7 +686,7 @@ namespace RazerLite
         public void Shutdown()
         {
             if (_timer != null) _timer.Dispose();
-            try { Dev.Call(() => { foreach (var s in _slots) s.Dev.Dispose(); return 0; }, 2000); } catch { }
+            try { Dev.Call(() => { foreach (var s in _slots) s.Dev.Dispose(); foreach (var o in _others) o.Dispose(); return 0; }, 2000); } catch { }
         }
     }
 }
