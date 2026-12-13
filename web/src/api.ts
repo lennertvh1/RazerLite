@@ -136,6 +136,8 @@ export interface AudioChannel {
   volume: number;
   muted: boolean;
   peak: number;
+  apps: string[];
+  mode: 'device' | 'apps' | 'none';
 }
 
 export interface AudioState {
@@ -150,6 +152,8 @@ export interface AudioState {
   output: string;
   outputResolved: string | null;
   missing: string[];
+  cables: string[];
+  apps: string[];
   channels: AudioChannel[];
   endpoints: AudioEndpoint[];
 }

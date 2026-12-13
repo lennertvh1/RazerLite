@@ -49,6 +49,189 @@ mod policy {
     pub const CLSID_POLICY_CONFIG: windows::core::GUID = windows::core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 }
 
+// ------------------------------------------------------------------ per-app output and volume
+
+/// IAudioPolicyConfigFactory: what Windows' "App volume and device preferences" page uses to send
+/// one app to another output. Undocumented; two IIDs depending on the Windows build. The first
+/// three methods are IInspectable's.
+mod apppolicy {
+    #![allow(non_snake_case)]
+    use std::ffi::c_void;
+    use windows_core::HRESULT;
+
+    macro_rules! factory {
+        ($name:ident, $iid:literal) => {
+            #[windows_core::interface($iid)]
+            pub unsafe trait $name: windows_core::IUnknown {
+                pub unsafe fn GetIids(&self, a: *mut u32, b: *mut *mut c_void) -> HRESULT;
+                pub unsafe fn GetRuntimeClassName(&self, a: *mut *mut c_void) -> HRESULT;
+                pub unsafe fn GetTrustLevel(&self, a: *mut i32) -> HRESULT;
+                pub unsafe fn m00(&self) -> HRESULT;
+                pub unsafe fn m01(&self) -> HRESULT;
+                pub unsafe fn m02(&self) -> HRESULT;
+                pub unsafe fn m03(&self) -> HRESULT;
+                pub unsafe fn m04(&self) -> HRESULT;
+                pub unsafe fn m05(&self) -> HRESULT;
+                pub unsafe fn m06(&self) -> HRESULT;
+                pub unsafe fn m07(&self) -> HRESULT;
+                pub unsafe fn m08(&self) -> HRESULT;
+                pub unsafe fn m09(&self) -> HRESULT;
+                pub unsafe fn m10(&self) -> HRESULT;
+                pub unsafe fn m11(&self) -> HRESULT;
+                pub unsafe fn m12(&self) -> HRESULT;
+                pub unsafe fn m13(&self) -> HRESULT;
+                pub unsafe fn m14(&self) -> HRESULT;
+                pub unsafe fn m15(&self) -> HRESULT;
+                pub unsafe fn m16(&self) -> HRESULT;
+                pub unsafe fn m17(&self) -> HRESULT;
+                pub unsafe fn m18(&self) -> HRESULT;
+                pub unsafe fn SetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: i32, role: i32, device: *mut c_void) -> HRESULT;
+                pub unsafe fn GetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: i32, role: i32, device: *mut *mut c_void) -> HRESULT;
+                pub unsafe fn ClearAllPersistedApplicationDefaultEndpoints(&self) -> HRESULT;
+            }
+        };
+    }
+    factory!(FactoryNew, "2a59116d-6c4f-45e0-a74f-707e3fef9258");
+    factory!(FactoryOld, "ab3d4648-e242-459f-b02f-541c70306324");
+}
+
+enum AppPolicy {
+    New(apppolicy::FactoryNew),
+    Old(apppolicy::FactoryOld),
+}
+
+impl AppPolicy {
+    fn get() -> Option<AppPolicy> {
+        use windows::Win32::System::WinRT::RoGetActivationFactory;
+        let class = windows_core::HSTRING::from("Windows.Media.Internal.AudioPolicyConfig");
+        unsafe {
+            if let Ok(f) = RoGetActivationFactory::<apppolicy::FactoryNew>(&class) {
+                return Some(AppPolicy::New(f));
+            }
+            RoGetActivationFactory::<apppolicy::FactoryOld>(&class).ok().map(AppPolicy::Old)
+        }
+    }
+
+    /// Sends the app to `endpoint` (an endpoint id), or back to the default with None.
+    fn route(&self, pid: u32, endpoint: Option<&str>) -> bool {
+        let hs = endpoint.map(|id| windows_core::HSTRING::from(format!(r"\\?\SWD#MMDEVAPI#{id}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}")));
+        let ptr: *mut std::ffi::c_void = match &hs {
+            Some(h) => unsafe { std::mem::transmute_copy(h) },
+            None => std::ptr::null_mut(),
+        };
+        let mut ok = true;
+        for role in [0, 1] {
+            // eRender = 0; eConsole = 0, eMultimedia = 1
+            let hr = unsafe {
+                match self {
+                    AppPolicy::New(f) => f.SetPersistedDefaultAudioEndpoint(pid, 0, role, ptr),
+                    AppPolicy::Old(f) => f.SetPersistedDefaultAudioEndpoint(pid, 0, role, ptr),
+                }
+            };
+            ok &= hr.is_ok();
+        }
+        ok
+    }
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows_core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        Path::new(&path).file_name().map(|n| n.to_string_lossy().to_lowercase())
+    }
+}
+
+/// Every app with a sound session on any output: (pid, exe name, its volume control).
+fn audio_sessions() -> Vec<(u32, String, windows::Win32::Media::Audio::ISimpleAudioVolume)> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    com();
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
+        let Ok(coll) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+        for i in 0..coll.GetCount().unwrap_or(0) {
+            let Ok(dev) = coll.Item(i) else { continue };
+            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+            let Ok(list) = mgr.GetSessionEnumerator() else { continue };
+            for j in 0..list.GetCount().unwrap_or(0) {
+                let Ok(s) = list.GetSession(j) else { continue };
+                let Ok(s2) = s.cast::<IAudioSessionControl2>() else { continue };
+                let pid = s2.GetProcessId().unwrap_or(0);
+                if pid == 0 {
+                    continue; // system sounds
+                }
+                let Some(name) = process_name(pid) else { continue };
+                if let Ok(vol) = s.cast::<ISimpleAudioVolume>() {
+                    out.push((pid, name, vol));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Keeps the apps of app-mode channels on the real output, with their channel's volume.
+fn app_thread(output: String, chans: Vec<(usize, Vec<String>)>, shared: Arc<Shared>) {
+    use std::collections::{HashMap, HashSet};
+    com();
+    let policy = AppPolicy::get();
+    if policy.is_none() {
+        settings::log("audio: per-app output isn't available on this Windows version");
+    }
+    let mut routed: HashSet<u32> = HashSet::new();
+    let mut vols: Vec<(u32, usize, windows::Win32::Media::Audio::ISimpleAudioVolume, f32)> = Vec::new();
+    let mut tick = 0u32;
+    while !shared.stop.load(Ordering::Relaxed) {
+        if tick % 8 == 0 {
+            // New apps and sessions show up all the time; look every 2 s.
+            let mut next = Vec::new();
+            for (pid, name, vol) in audio_sessions() {
+                let Some((ch, _)) = chans.iter().find(|(_, apps)| apps.iter().any(|a| *a == name)) else { continue };
+                if let Some(p) = &policy {
+                    if routed.insert(pid) && !p.route(pid, Some(&output)) {
+                        settings::log(&format!("audio: couldn't send {name} to the output"));
+                    }
+                }
+                let last = vols.iter().find(|v| v.0 == pid && v.1 == *ch).map(|v| v.3).unwrap_or(-1.0);
+                next.push((pid, *ch, vol, last));
+            }
+            vols = next;
+        }
+        for v in vols.iter_mut() {
+            let g = shared.gain(v.1).clamp(0.0, 1.0);
+            if (g - v.3).abs() > 0.001 {
+                unsafe {
+                    let _ = v.2.SetMasterVolume(g, std::ptr::null());
+                }
+                v.3 = g;
+            }
+        }
+        tick = tick.wrapping_add(1);
+        thread::sleep(Duration::from_millis(250));
+    }
+    // Hand the apps back: full volume, default output.
+    for v in &vols {
+        unsafe {
+            let _ = v.2.SetMasterVolume(1.0, std::ptr::null());
+        }
+    }
+    if let Some(p) = &policy {
+        for pid in routed {
+            p.route(pid, None);
+        }
+    }
+}
+
 /// Makes `id` the default output for the given roles (0 console, 1 multimedia, 2 communications).
 fn set_default(id: &str, roles: &[u32]) -> Result<(), String> {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
@@ -255,17 +438,23 @@ fn mixer_thread(output: String, inputs: Vec<(usize, String)>, shared: Arc<Shared
 pub struct WinBackend {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    apps: Option<JoinHandle<()>>,
 }
 
 impl WinBackend {
     pub fn new(shared: Arc<Shared>) -> WinBackend {
-        WinBackend { shared, thread: None }
+        WinBackend { shared, thread: None, apps: None }
     }
 
     fn stop(&mut self) {
-        if let Some(t) = self.thread.take() {
+        if self.thread.is_some() || self.apps.is_some() {
             self.shared.stop.store(true, Ordering::Relaxed);
-            let _ = t.join();
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+            if let Some(t) = self.apps.take() {
+                let _ = t.join();
+            }
             self.shared.stop.store(false, Ordering::Relaxed);
         }
         self.shared.running.store(false, Ordering::Relaxed);
@@ -342,9 +531,10 @@ impl Backend for WinBackend {
             return Err("Pick the output the mix should go to (your headset or speakers).".into());
         }
         let inputs: Vec<(usize, String)> = cfg.channels.iter().enumerate().filter(|(_, c)| !c.endpoint.is_empty() && c.endpoint != output).map(|(i, c)| (i, c.endpoint.clone())).collect();
-        if inputs.is_empty() {
-            return Err("No virtual outputs yet: install VB-CABLE first.".into());
+        if cfg.channels[0].endpoint.is_empty() {
+            return Err(format!("{} needs VB-CABLE: install it under Setup.", cfg.channels[0].name));
         }
+        let app_chans: Vec<(usize, Vec<String>)> = cfg.channels.iter().enumerate().filter(|(_, c)| c.app_mode()).map(|(i, c)| (i, c.apps.clone())).collect();
         if cfg.set_defaults {
             let game = &cfg.channels[0].endpoint;
             let chat = &cfg.channels[1].endpoint;
@@ -356,7 +546,12 @@ impl Backend for WinBackend {
             }
         }
         let shared = self.shared.clone();
+        let out2 = output.clone();
         self.thread = Some(thread::spawn(move || mixer_thread(output, inputs, shared)));
+        if !app_chans.is_empty() {
+            let shared = self.shared.clone();
+            self.apps = Some(thread::spawn(move || app_thread(out2, app_chans, shared)));
+        }
         Ok(())
     }
 
@@ -383,6 +578,13 @@ impl Backend for WinBackend {
         let names: Vec<&str> = cfg.channels.iter().map(|c| c.name.as_str()).collect();
         let endpoints: Vec<&str> = cfg.channels.iter().map(|c| c.endpoint.as_str()).collect();
         self.run_admin_job(json!({"names": names, "endpoints": endpoints}), "Renaming: allow the change in the Windows prompt…")
+    }
+
+    fn sessions(&mut self) -> Vec<String> {
+        let mut v: Vec<String> = audio_sessions().into_iter().map(|(_, n, _)| n).collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     fn needs_drivers(&self) -> bool {
