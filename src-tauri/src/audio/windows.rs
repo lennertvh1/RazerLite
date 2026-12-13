@@ -182,7 +182,7 @@ fn audio_sessions() -> Vec<(u32, String, windows::Win32::Media::Audio::ISimpleAu
 
 /// Keeps the apps of app-mode channels on the real output, with their channel's volume.
 fn app_thread(output: String, chans: Vec<(usize, Vec<String>)>, shared: Arc<Shared>) {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     com();
     let policy = AppPolicy::get();
     if policy.is_none() {
