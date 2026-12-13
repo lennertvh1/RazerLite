@@ -10,6 +10,8 @@ A small, fast replacement for Razer Synapse on Windows. One portable `.exe`, no 
 
 It supports 284 Razer mice, keyboards (including Blade laptops), mouse mats and accessories, using the device list and protocol details of the [OpenRazer](https://github.com/openrazer/openrazer) project. Kraken headsets are recognised but not supported yet.
 
+The cross-platform app has an **audio mixer** like SteelSeries Sonar (virtual Game, Chat and Media outputs with their own volume and ChatMix; on Windows through VB-Audio's virtual cables, on Linux through PipeWire/PulseAudio).
+
 Both apps also handle **Keychron keyboards** with QMK/VIA firmware (key remapping on every layer, knobs, macros, lighting, and Keychron's report rate, debounce, NKRO and sleep settings where the firmware has them) and the **Fractal Design Scape** headset (battery, EQ presets with a parametric EQ editor, sidetone, mic noise cancelling, lighting on/off).
 
 ## Install
