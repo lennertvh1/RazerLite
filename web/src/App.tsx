@@ -62,6 +62,7 @@ import {
   ArrowRight,
   ListVideo,
   SlidersHorizontal,
+  AudioLines,
 } from "lucide-react";
 import {
   getState,
@@ -78,6 +79,7 @@ import {
   KeyboardSettingsPage,
   hasKeychronSettings,
 } from "./keymap";
+import { MixerPage } from "./mixer";
 import { comboFromEvent, prettyCombo } from "./keys";
 
 type Page =
@@ -89,7 +91,8 @@ type Page =
   | "audio"
   | "buttons"
   | "power"
-  | "settings";
+  | "settings"
+  | "mixer";
 export type Run = (
   path: string,
   body?: object,
@@ -208,7 +211,7 @@ export default function App() {
   const device = devices.find((d) => d.key === selected) ?? devices[0];
   const devicePages = pagesFor(device);
   const effectivePage: Page =
-    page === "settings" || devicePages.includes(page)
+    page === "settings" || page === "mixer" || devicePages.includes(page)
       ? page
       : (devicePages[0] ?? "settings");
 
@@ -318,6 +321,19 @@ export default function App() {
           RazerLite
         </Text>
         <List density="balanced">
+          {state?.audio && (
+            <ListItem
+              label="Audio mixer"
+              startContent={<Icon icon={AudioLines} />}
+              endContent={
+                state.audio.enabled ? (
+                  <Badge label="On" variant="green" />
+                ) : undefined
+              }
+              isSelected={effectivePage === "mixer"}
+              onClick={() => setPage("mixer")}
+            />
+          )}
           <ListItem
             label="Settings"
             startContent={<Icon icon={Settings2} />}
@@ -397,6 +413,9 @@ export default function App() {
             {state && device && effectivePage === "buttons" && (
               <ButtonsPage state={state} device={device} run={run} />
             )}
+            {state?.audio && effectivePage === "mixer" && (
+              <MixerPage state={state} run={run} />
+            )}
             {state && effectivePage === "settings" && (
               <SettingsPage state={state} run={run} />
             )}
@@ -443,9 +462,18 @@ function DeviceCard({
             color={isSelected ? "accent" : "secondary"}
           />
         </HStack>
-        <Text type="supporting" color="secondary">
-          {ok ? d.connection : "Not responding"}
-        </Text>
+        <HStack gap={2} vAlign="center" hAlign="between">
+          <Text type="supporting" color="secondary">
+            {ok ? d.connection : "Not responding"}
+          </Text>
+          {d.audioLinked && (
+            <Badge
+              label="Mixer"
+              variant="green"
+              icon={<Icon icon={AudioLines} size="sm" />}
+            />
+          )}
+        </HStack>
         {ok && d.battery >= 0 && (
           <VStack gap={2}>
             <HStack hAlign="between" vAlign="center">
@@ -484,7 +512,7 @@ function DeviceCard({
 /** Sections side by side when the window is wide, stacked when it's narrow. */
 export function PageGrid({ children }: { children: ReactNode }) {
   return (
-    <Grid columns={{minWidth: 520, repeat: 'fit'}} gap={6} align="start">
+    <Grid columns={{ minWidth: 520, repeat: "fit" }} gap={6} align="start">
       {children}
     </Grid>
   );
@@ -507,9 +535,18 @@ export function PageHeader({
   return (
     <VStack gap={1}>
       {device && (
-        <Text type="label" color="accent">
-          {device.name}
-        </Text>
+        <HStack gap={2} vAlign="center">
+          <Text type="label" color="accent">
+            {device.name}
+          </Text>
+          {device.audioLinked && (
+            <Badge
+              label="Audio mixer output"
+              variant="green"
+              icon={<Icon icon={AudioLines} size="sm" />}
+            />
+          )}
+        </HStack>
       )}
       <Heading level={1}>{title}</Heading>
       <Text color="secondary">{description}</Text>

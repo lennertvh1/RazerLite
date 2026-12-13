@@ -98,7 +98,10 @@ fn usb_ids(dev: &wasapi::Device) -> Option<(u16, u16)> {
         let store = dev.as_immdevice().OpenPropertyStore(STGM_READ).ok()?;
         let n = store.GetCount().ok()?;
         for i in 0..n {
-            let Ok(key) = store.GetAt(i) else { continue };
+            let mut key = windows::Win32::Foundation::PROPERTYKEY::default();
+            if store.GetAt(i, &mut key).is_err() {
+                continue;
+            }
             let Ok(v) = store.GetValue(&key) else { continue };
             let s = v.to_string().to_uppercase();
             if let Some(p) = s.find("VID_") {

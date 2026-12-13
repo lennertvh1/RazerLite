@@ -50,10 +50,12 @@ impl LinuxBackend {
     }
 
     fn our_modules() -> Vec<u32> {
-        pactl_json(&["list", "modules"])
-            .iter()
-            .filter(|m| m.get("argument").and_then(Value::as_str).is_some_and(|a| a.contains(PREFIX)))
-            .filter_map(|m| m.get("index").and_then(Value::as_u64).map(|i| i as u32))
+        // The short list has the index (the JSON one doesn't, in pactl 16): "index<TAB>name<TAB>arguments".
+        pactl(&["list", "short", "modules"])
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains(PREFIX))
+            .filter_map(|l| l.split('\t').next()?.trim().parse().ok())
             .collect()
     }
 
@@ -134,7 +136,7 @@ impl Backend for LinuxBackend {
                 "load-module",
                 "module-null-sink",
                 &format!("sink_name={sink}"),
-                &format!("sink_properties=device.description=\"{}\" device.icon_name=audio-card", clean(&ch.name)),
+                &format!("sink_properties='device.description=\"{}\" device.icon_name=audio-card'", clean(&ch.name)),
             ])
             .map_err(|e| format!("Couldn't create the {} output: {e}", ch.name))?;
             let m = pactl(&[
@@ -144,7 +146,7 @@ impl Backend for LinuxBackend {
                 &format!("sink={output}"),
                 "latency_msec=30",
                 "source_dont_move=true",
-                &format!("sink_input_properties=media.name=\"RazerLite {}\"", clean(&ch.name)),
+                &format!("sink_input_properties='media.name=\"RazerLite {}\"'", clean(&ch.name)),
             ])
             .map_err(|e| format!("Couldn't connect {} to the output: {e}", ch.name))?;
             self.loops[i] = m.trim().parse().ok();
@@ -185,5 +187,41 @@ impl Backend for LinuxBackend {
 
     fn supported(&self) -> bool {
         Command::new("pactl").arg("--version").output().is_ok_and(|o| o.status.success())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::{Channel, Config};
+
+    /// Needs a running PulseAudio/PipeWire: cargo test -- --ignored pulse
+    #[test]
+    #[ignore]
+    fn pulse_round_trip() {
+        let shared = Shared::new();
+        let mut b = LinuxBackend::new(shared.clone());
+        assert!(b.supported());
+        let before = pactl(&["get-default-sink"]).unwrap();
+        let ch = |n: &str| Channel { name: n.into(), endpoint: String::new(), volume: 100, muted: false };
+        let mut cfg = Config { enabled: true, channels: [ch("Game"), ch("Voice Chat"), ch("Media")], output: String::new(), chatmix: 0, set_defaults: true };
+        let off = Config { enabled: false, ..cfg.clone() };
+        let mut st = Settings::default();
+        b.apply(&cfg, &off, &mut st).unwrap();
+        let eps = b.endpoints();
+        let names: Vec<_> = eps.iter().map(|e| (e.id.clone(), e.name.clone(), e.cable)).collect();
+        println!("{names:?}");
+        assert!(eps.iter().any(|e| e.id == "razerlite_chat" && e.name == "Voice Chat" && e.cable == Some(1)));
+        assert_eq!(pactl(&["get-default-sink"]).unwrap(), "razerlite_game");
+        assert_eq!(st.get("audio.prev.sink", ""), before);
+        cfg.chatmix = 100; // game silent
+        b.gains_changed(&cfg);
+        let inputs = pactl_json(&["list", "sink-inputs"]);
+        let vols: Vec<String> = inputs.iter().map(|i| i["volume"].to_string()).collect();
+        println!("{vols:?}");
+        assert!(vols.iter().any(|v| v.contains("\"0%\"")));
+        b.apply(&off, &cfg, &mut st).unwrap();
+        assert_eq!(pactl(&["get-default-sink"]).unwrap(), before);
+        assert!(!b.endpoints().iter().any(|e| e.id.starts_with(PREFIX)));
     }
 }

@@ -78,11 +78,14 @@ export interface Device {
   key: string;
   name: string;
   brand?: string;
+  /** The audio mixer plays on this device. */
+  audioLinked?: boolean;
   via?: {protocol: number; controls: ViaControl[]; keyboard?: ViaKeyboard};
   headset?: HeadsetState;
   type: 'mouse' | 'keyboard' | 'mousemat' | 'accessory' | 'headset';
   connection: string;
   pid: string;
+  vid?: string;
   responsive: boolean;
   firmware: string | null;
   battery: number;
@@ -118,7 +121,41 @@ export interface UpdateInfo {
   switchToStable: boolean;
 }
 
+export interface AudioEndpoint {
+  id: string;
+  name: string;
+  cable: 'game' | 'chat' | 'media' | null;
+  isDefault: boolean;
+  usb: string | null;
+}
+
+export interface AudioChannel {
+  id: 'game' | 'chat' | 'media';
+  name: string;
+  endpoint: string;
+  volume: number;
+  muted: boolean;
+  peak: number;
+}
+
+export interface AudioState {
+  supported: boolean;
+  needsDrivers: boolean;
+  enabled: boolean;
+  running: boolean;
+  error: string | null;
+  task: {busy: boolean; message: string} | null;
+  chatmix: number;
+  setDefaults: boolean;
+  output: string;
+  outputResolved: string | null;
+  missing: string[];
+  channels: AudioChannel[];
+  endpoints: AudioEndpoint[];
+}
+
 export interface AppState {
+  audio?: AudioState;
   version: string;
   demo: boolean;
   error: string | null;
