@@ -1,6 +1,7 @@
 //! RazerLite: Tauri shell around the device engine.
 
 mod chroma_ffi;
+mod audio;
 mod controller;
 mod devices;
 mod fractal;
@@ -104,6 +105,11 @@ fn show_main(app: &AppHandle) {
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
+    // Elevated helper for the virtual audio devices (install drivers, rename outputs).
+    #[cfg(windows)]
+    if let Some(i) = args.iter().position(|a| a == "--audio-admin") {
+        std::process::exit(audio::windows::admin_main(args.get(i + 1).map(String::as_str).unwrap_or_default()));
+    }
     let demo = args.iter().any(|a| a == "--demo");
     let start_hidden = args.iter().any(|a| a == "--tray");
 
@@ -216,6 +222,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![api])
-        .run(tauri::generate_context!())
-        .expect("error while running RazerLite");
+        .build(tauri::generate_context!())
+        .expect("error while running RazerLite")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                // Put the default audio devices back before quitting.
+                if let Some(st) = app.try_state::<AppState>() {
+                    st.engine.call(|c| c.shutdown());
+                }
+            }
+        });
 }
