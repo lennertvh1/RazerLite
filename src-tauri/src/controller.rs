@@ -161,6 +161,7 @@ pub struct ButtonMap {
 
 pub struct Controller {
     cfg: Settings,
+    audio: Option<crate::audio::Manager>,
     demo: bool,
     host: Host,
     hid: Option<hidapi::HidApi>,
@@ -184,6 +185,7 @@ pub fn start(demo: bool, host: Host, buttons: Arc<RwLock<ButtonMap>>) -> Engine 
         .spawn(move || {
             let mut c = Controller {
                 cfg: Settings::load(),
+                audio: None,
                 demo,
                 host,
                 hid: None,
@@ -199,6 +201,9 @@ pub fn start(demo: bool, host: Host, buttons: Arc<RwLock<ButtonMap>>) -> Engine 
                 sniper_restore: None,
             };
             c.load_buttons();
+            // In demo mode the audio settings are kept in memory only.
+            let mut scratch = Settings::default();
+            c.audio = Some(crate::audio::Manager::new(if demo { &mut scratch } else { &mut c.cfg }, demo));
             c.discover();
             for job in rx {
                 job(&mut c);
@@ -590,7 +595,7 @@ impl Controller {
                     .collect();
                 json!({
                     "key": s.dev.key(), "name": spec.name, "type": spec.typ, "connection": s.dev.connection(),
-                    "pid": format!("{:04X}", spec.pid), "responsive": s.ready(), "firmware": s.firmware,
+                    "pid": format!("{:04X}", spec.pid), "vid": "1532", "responsive": s.ready(), "firmware": s.firmware,
                     "battery": s.battery, "charging": s.charging == 1,
                     "caps": {
                         "dpi": spec.dpi_supported(), "dpiMax": if spec.dpi_max > 0 { spec.dpi_max } else { 30000 },
@@ -624,7 +629,30 @@ impl Controller {
         if let Some(u) = (self.host.update_state)() {
             st["update"] = u;
         }
+        if let Some(a) = self.audio.as_mut() {
+            st["audio"] = a.state_json();
+            // Mark the device the mix plays on, so its page can say so.
+            if let Some(list) = st["devices"].as_array_mut() {
+                for d in list {
+                    let hex = |k: &str| d.get(k).and_then(Value::as_str).and_then(|x| u16::from_str_radix(x, 16).ok());
+                    if let (Some(v), Some(p)) = (hex("vid"), hex("pid")) {
+                        d["audioLinked"] = json!(a.linked(v, p));
+                    }
+                }
+            }
+        }
         st
+    }
+
+    /// The app is quitting: give the default audio devices back.
+    pub fn shutdown(&mut self) {
+        let demo = self.demo;
+        if let Some(a) = self.audio.as_mut() {
+            if !demo {
+                a.shutdown(&mut self.cfg);
+                self.cfg.save();
+            }
+        }
     }
 
     // ------------------------------------------------------------ API
@@ -632,6 +660,12 @@ impl Controller {
         let b = |k: &str| body.get(k).and_then(Value::as_bool);
         let i = |k: &str| body.get(k).and_then(Value::as_i64).unwrap_or(0);
         let s_ = |k: &str| body.get(k).and_then(Value::as_str).map(str::to_string);
+        if path.starts_with("audio") {
+            let mut scratch = Settings::default();
+            let demo = self.demo;
+            let Some(a) = self.audio.as_mut() else { return (false, "Audio isn't available.".into()) };
+            return a.handle(path, body, if demo { &mut scratch } else { &mut self.cfg });
+        }
         match path {
             "reconnect" => {
                 self.discover();
