@@ -21,6 +21,12 @@ pub mod windows;
 
 pub const CHANNELS: [&str; 3] = ["game", "chat", "media"];
 pub const DEFAULT_NAMES: [&str; 3] = ["Game", "Chat", "Media"];
+/// Apps that belong to a channel when it has no device of its own (Windows): matched by exe name.
+pub const DEFAULT_APPS: [&str; 3] = [
+    "",
+    "discord.exe,ms-teams.exe,teams.exe,zoom.exe,slack.exe,ts3client_win64.exe,teamspeak.exe,mumble.exe,whatsapp.exe",
+    "spotify.exe,vlc.exe,applemusic.exe,itunes.exe,tidal.exe,deezer.exe,foobar2000.exe,musicbee.exe",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
@@ -29,6 +35,21 @@ pub struct Channel {
     pub endpoint: String,
     pub volume: u8,
     pub muted: bool,
+    /// Without a device: these apps (exe names, lower case) go straight to the output, with this
+    /// channel's volume applied to them.
+    pub apps: Vec<String>,
+}
+
+impl Channel {
+    pub fn app_mode(&self) -> bool {
+        self.endpoint.is_empty() && !self.apps.is_empty()
+    }
+}
+
+pub fn parse_apps(s: &str) -> Vec<String> {
+    let mut v: Vec<String> = s.split(',').map(|a| a.trim().to_lowercase()).filter(|a| !a.is_empty()).collect();
+    v.dedup();
+    v
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +71,7 @@ impl Config {
             endpoint: s.get(&format!("audio.{}.endpoint", CHANNELS[i]), ""),
             volume: s.get_int(&format!("audio.{}.volume", CHANNELS[i]), 100).clamp(0, 100) as u8,
             muted: s.get_bool(&format!("audio.{}.muted", CHANNELS[i]), false),
+            apps: parse_apps(&s.get(&format!("audio.{}.apps", CHANNELS[i]), DEFAULT_APPS[i])),
         };
         Config {
             enabled: s.get_bool("audio.enabled", false),
@@ -67,6 +89,7 @@ impl Config {
             s.set(&format!("audio.{}.endpoint", CHANNELS[i]), &c.endpoint);
             s.set(&format!("audio.{}.volume", CHANNELS[i]), c.volume);
             s.set_bool(&format!("audio.{}.muted", CHANNELS[i]), c.muted);
+            s.set(&format!("audio.{}.apps", CHANNELS[i]), c.apps.join(","));
         }
         s.set("audio.output", &self.output);
         s.set("audio.chatmix", self.chatmix);
@@ -210,6 +233,10 @@ pub trait Backend: Send {
     fn install(&mut self, what: &str, cfg: &Config) -> Result<String, String>;
     /// Gives the virtual outputs the channel names.
     fn rename(&mut self, cfg: &Config) -> Result<String, String>;
+    /// Apps that are playing sound right now (exe names), to put them in a channel.
+    fn sessions(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// Does this platform need drivers installed?
     fn needs_drivers(&self) -> bool;
     fn supported(&self) -> bool;
@@ -227,7 +254,8 @@ pub fn backend(shared: Arc<Shared>) -> Box<dyn Backend> {
 /// For --demo: a PC with the three cables installed, speakers and a Fractal Scape.
 struct Demo {
     shared: Arc<Shared>,
-    installed: bool,
+    cable: bool,
+    ab: bool,
 }
 
 impl Backend for Demo {
@@ -237,8 +265,10 @@ impl Backend for Demo {
             ep("demo-speakers", "Speakers (Realtek(R) Audio)", None, None, false),
             ep("demo-scape", "Headphones (Fractal Design Scape)", None, Some((0x36BC, 0x0001)), true),
         ];
-        if self.installed {
+        if self.cable {
             v.push(ep("demo-game", "Game (VB-Audio Virtual Cable)", Some(0), None, false));
+        }
+        if self.ab {
             v.push(ep("demo-chat", "Chat (VB-Audio Cable A)", Some(1), None, false));
             v.push(ep("demo-media", "Media (VB-Audio Cable B)", Some(2), None, false));
         }
@@ -257,9 +287,12 @@ impl Backend for Demo {
             self.shared.peaks[i].store(v.to_bits(), Ordering::Relaxed);
         }
     }
-    fn install(&mut self, _what: &str, _cfg: &Config) -> Result<String, String> {
-        self.installed = true;
-        self.shared.set_task(false, "Installed and named 3 outputs (demo).");
+    fn sessions(&mut self) -> Vec<String> {
+        ["cs2.exe", "discord.exe", "spotify.exe", "chrome.exe"].iter().map(|s| s.to_string()).collect()
+    }
+    fn install(&mut self, what: &str, _cfg: &Config) -> Result<String, String> {
+        if what == "ab" { self.ab = true } else { self.cable = true }
+        self.shared.set_task(false, "Installed and named the outputs (demo).");
         Ok("Installed (demo).".into())
     }
     fn rename(&mut self, _cfg: &Config) -> Result<String, String> {
@@ -279,14 +312,15 @@ pub struct Manager {
     backend: Box<dyn Backend>,
     endpoints: Vec<Endpoint>,
     endpoints_at: Option<std::time::Instant>,
+    apps: Vec<String>,
 }
 
 impl Manager {
     pub fn new(settings: &mut Settings, demo: bool) -> Manager {
         let shared = Shared::new();
-        let b: Box<dyn Backend> = if demo { Box::new(Demo { shared: shared.clone(), installed: false }) } else { backend(shared.clone()) };
+        let b: Box<dyn Backend> = if demo { Box::new(Demo { shared: shared.clone(), cable: false, ab: false }) } else { backend(shared.clone()) };
         let cfg = if demo { Config::load(&Settings::default()) } else { Config::load(settings) };
-        let mut m = Manager { cfg, shared, backend: b, endpoints: Vec::new(), endpoints_at: None };
+        let mut m = Manager { cfg, shared, backend: b, endpoints: Vec::new(), endpoints_at: None, apps: Vec::new() };
         m.shared.set_gains(m.cfg.gains());
         m.refresh_endpoints(true);
         m.auto_assign();
@@ -302,6 +336,7 @@ impl Manager {
     fn refresh_endpoints(&mut self, force: bool) {
         if force || self.endpoints_at.map_or(true, |t| t.elapsed().as_secs() >= 5) {
             self.endpoints = self.backend.endpoints();
+            self.apps = self.backend.sessions();
             self.endpoints_at = Some(std::time::Instant::now());
         }
     }
@@ -344,6 +379,7 @@ impl Manager {
         let s = &self.shared;
         let task = s.task.lock().ok().and_then(|t| t.clone());
         let missing: Vec<&str> = (0..3).filter(|i| !self.endpoints.iter().any(|e| e.id == self.cfg.channels[*i].endpoint)).map(|i| CHANNELS[i]).collect();
+        let cable_installed = |i: usize| self.endpoints.iter().any(|e| e.cable == Some(i));
         json!({
             "supported": self.backend.supported(),
             "needsDrivers": self.backend.needs_drivers(),
@@ -356,9 +392,12 @@ impl Manager {
             "output": self.cfg.output,
             "outputResolved": self.output_endpoint().map(|e| e.id.clone()),
             "missing": missing,
+            "cables": (0..3).filter(|i| cable_installed(*i)).map(|i| CHANNELS[i]).collect::<Vec<_>>(),
+            "apps": self.apps,
             "channels": (0..3).map(|i| {
                 let c = &self.cfg.channels[i];
-                json!({ "id": CHANNELS[i], "name": c.name, "endpoint": c.endpoint, "volume": c.volume, "muted": c.muted,
+                let mode = if !c.endpoint.is_empty() { "device" } else if c.app_mode() { "apps" } else { "none" };
+                json!({ "id": CHANNELS[i], "name": c.name, "endpoint": c.endpoint, "volume": c.volume, "muted": c.muted, "apps": c.apps, "mode": mode,
                         "peak": f32::from_bits(s.peaks[i].load(Ordering::Relaxed)) })
             }).collect::<Vec<_>>(),
             "endpoints": self.endpoints.iter().map(Endpoint::json).collect::<Vec<_>>(),
@@ -419,6 +458,9 @@ impl Manager {
                 if let Some(v) = c.get("muted").and_then(Value::as_bool) {
                     ch.muted = v;
                 }
+                if let Some(v) = c.get("apps").and_then(Value::as_array) {
+                    ch.apps = parse_apps(&v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","));
+                }
             }
         }
         if next == prev {
@@ -427,7 +469,7 @@ impl Manager {
         self.cfg = next.clone();
         self.shared.set_gains(self.cfg.gains());
         // Volume, mute and ChatMix apply live; anything else restarts the outputs.
-        let structural = |c: &Config| (c.enabled, c.output.clone(), c.set_defaults, c.channels.iter().map(|x| (x.endpoint.clone(), x.name.clone())).collect::<Vec<_>>());
+        let structural = |c: &Config| (c.enabled, c.output.clone(), c.set_defaults, c.channels.iter().map(|x| (x.endpoint.clone(), x.name.clone(), x.apps.clone())).collect::<Vec<_>>());
         let only_gains = structural(&next) == structural(&prev);
         let mut msg = String::new();
         if only_gains {
@@ -493,7 +535,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> Config {
-        let ch = |n: &str| Channel { name: n.into(), endpoint: String::new(), volume: 100, muted: false };
+        let ch = |n: &str| Channel { name: n.into(), endpoint: String::new(), volume: 100, muted: false, apps: vec![] };
         Config { enabled: true, channels: [ch("Game"), ch("Chat"), ch("Media")], output: String::new(), chatmix: 0, set_defaults: true }
     }
 
@@ -550,6 +592,7 @@ mod tests {
         let mut s = Settings::default();
         let mut c = cfg();
         c.channels[1].name = "Discord".into();
+        c.channels[1].apps = vec!["discord.exe".into(), "zoom.exe".into()];
         c.chatmix = 30;
         c.save(&mut s);
         assert_eq!(Config::load(&s), c);

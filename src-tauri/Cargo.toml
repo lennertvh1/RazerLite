@@ -42,6 +42,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Devices_FunctionDiscovery",
+    "Win32_System_WinRT",
 ] }
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",

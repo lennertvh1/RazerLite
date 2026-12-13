@@ -21,6 +21,8 @@ import {
   PenLine,
   RefreshCw,
   Headphones,
+  X,
+  Plus,
 } from "lucide-react";
 import type { AppState, AudioChannel, AudioState } from "./api";
 import { PageHeader, PageGrid, Wide, Section, type Run } from "./App";
@@ -31,6 +33,96 @@ const CH_HINT = {
   chat: "Pick this as the output in Discord, Teams or Zoom.",
   media: "Pick this in Spotify, your browser or a music player.",
 };
+const APP_HINT = {
+  game: "",
+  chat: "These apps play straight on your headset with the Chat volume. Add your chat apps.",
+  media:
+    "These apps play straight on your headset with the Media volume. Add your music and video apps.",
+};
+
+const appLabel = (exe: string) =>
+  exe.replace(/\.exe$/, "").replace(/^./, (c) => c.toUpperCase());
+
+/** Apps that belong to a channel without a device of its own (Windows). */
+function AppList({
+  c,
+  all,
+  others,
+  run,
+  disabled,
+}: {
+  c: AudioChannel;
+  all: string[];
+  others: string[];
+  run: Run;
+  disabled: boolean;
+}) {
+  const [typed, setTyped] = useState("");
+  const save = (apps: string[]) =>
+    run("audio", { channels: { [c.id]: { apps } } }, true);
+  const add = (exe: string) => {
+    const e = exe.trim().toLowerCase();
+    if (!e) return;
+    const name = e.endsWith(".exe") ? e : `${e}.exe`;
+    if (!c.apps.includes(name)) save([...c.apps, name]);
+    setTyped("");
+  };
+  const playing = all.filter((x) => !c.apps.includes(x) && !others.includes(x));
+  return (
+    <VStack gap={3}>
+      <Text type="supporting" color="secondary">
+        {APP_HINT[c.id]}
+      </Text>
+      <HStack gap={2} wrap="wrap">
+        {c.apps.map((x) => (
+          <Button
+            key={x}
+            size="sm"
+            variant={all.includes(x) ? "secondary" : "ghost"}
+            label={appLabel(x)}
+            icon={<Icon icon={X} size="sm" />}
+            isDisabled={disabled}
+            onClick={() => save(c.apps.filter((y) => y !== x))}
+          />
+        ))}
+        {c.apps.length === 0 && <Text color="secondary">No apps yet.</Text>}
+      </HStack>
+      <HStack gap={2} vAlign="end" wrap="wrap">
+        {playing.length > 0 && (
+          <Selector
+            label="Add an app that's playing"
+            options={[
+              { value: "", label: "Pick an app…" },
+              ...playing.map((x) => ({ value: x, label: appLabel(x) })),
+            ]}
+            value=""
+            width={220}
+            isDisabled={disabled}
+            onChange={(v) => v && add(v)}
+          />
+        )}
+        <TextInput
+          label="Or type its exe name"
+          placeholder={c.id === "media" ? "spotify.exe" : "discord.exe"}
+          value={typed}
+          width={180}
+          isDisabled={disabled}
+          onChange={setTyped}
+          onKeyDown={(e) => e.key === "Enter" && add(typed)}
+        />
+        <Button
+          label="Add"
+          isIconOnly
+          size="sm"
+          variant="secondary"
+          icon={<Icon icon={Plus} size="sm" />}
+          isDisabled={disabled || !typed.trim()}
+          onClick={() => add(typed)}
+        />
+      </HStack>
+    </VStack>
+  );
+}
 
 function ChannelCard({
   a,
@@ -56,7 +148,11 @@ function ChannelCard({
   return (
     <Section
       title={c.name}
-      description={CH_HINT[c.id]}
+      description={
+        platform === "windows" && c.mode !== "device" && c.id !== "game"
+          ? "Apps go straight to your headset; RazerLite sets their volume."
+          : CH_HINT[c.id]
+      }
       end={
         <Icon
           icon={CH_ICON[c.id]}
@@ -75,16 +171,35 @@ function ChannelCard({
             e.key === "Enter" && (e.target as HTMLInputElement).blur()
           }
         />
-        {platform === "windows" && (
-          <Selector
-            label="Virtual output"
-            options={[
-              { value: "", label: "None" },
-              ...cables.map((e) => ({ value: e.id, label: e.name })),
-            ]}
-            value={c.endpoint && assigned ? c.endpoint : ""}
-            isDisabled={disabled}
-            onChange={(v) => v != null && set({ endpoint: v }, false)}
+        {platform === "windows" &&
+          (c.id === "game" ||
+            c.mode === "device" ||
+            cables.some((e) => e.cable && e.cable !== "game")) && (
+            <Selector
+              label={
+                c.id === "game" ? "Virtual output" : "Virtual output (or apps)"
+              }
+              options={[
+                {
+                  value: "",
+                  label: c.id === "game" ? "None" : "None: use the apps below",
+                },
+                ...cables.map((e) => ({ value: e.id, label: e.name })),
+              ]}
+              value={c.endpoint && assigned ? c.endpoint : ""}
+              isDisabled={disabled}
+              onChange={(v) => v != null && set({ endpoint: v }, false)}
+            />
+          )}
+        {platform === "windows" && c.id !== "game" && c.mode !== "device" && (
+          <AppList
+            c={c}
+            all={a.apps}
+            others={a.channels
+              .filter((x) => x.id !== c.id)
+              .flatMap((x) => x.apps)}
+            run={run}
+            disabled={disabled}
           />
         )}
         <HStack gap={3} vAlign="center">
@@ -134,7 +249,8 @@ export function MixerPage({ state, run }: { state: AppState; run: Run }) {
   const a = state.audio!;
   const [mix, setMix] = useState(a.chatmix);
   useEffect(() => setMix(a.chatmix), [a.chatmix]);
-  const platform = state.platform ?? "";
+  // The demo shows the Windows setup (VB-Audio cables, apps per channel).
+  const platform = state.demo ? "windows" : (state.platform ?? "");
   const off = !a.enabled;
   const physical = a.endpoints.filter(
     (e) => !a.channels.some((c) => c.endpoint === e.id) && !e.cable,
@@ -209,90 +325,93 @@ export function MixerPage({ state, run }: { state: AppState; run: Run }) {
           </Section>
         </Wide>
 
-        {a.needsDrivers && (a.missing.length > 0 || a.task) && (
-          <Wide>
-            <Section
-              title="Setup"
-              description="Windows needs a driver for virtual outputs. RazerLite uses VB-Audio's virtual cables: signed drivers that games and anti-cheat accept. Windows asks once to allow the install."
-              end={
-                <Button
-                  label="Check again"
-                  isIconOnly
-                  size="sm"
-                  variant="ghost"
-                  icon={<Icon icon={RefreshCw} size="sm" />}
-                  onClick={() => run("audio/refresh", {}, true)}
-                />
-              }
-            >
-              <VStack gap={4}>
-                {a.task && (
-                  <Banner
-                    status={
-                      a.task.busy
-                        ? "info"
-                        : a.task.message.startsWith("⚠")
-                          ? "warning"
-                          : "success"
-                    }
-                    title={a.task.busy ? "Working…" : "Setup"}
-                    description={a.task.message.replace(/^⚠ /, "")}
+        {a.needsDrivers &&
+          (missing("game") || !a.cables.includes("chat") || a.task) && (
+            <Wide>
+              <Section
+                title="Setup"
+                description="Windows needs a driver for virtual outputs. RazerLite uses VB-Audio's virtual cables: signed drivers that games and anti-cheat accept. Windows asks once to allow the install."
+                end={
+                  <Button
+                    label="Check again"
+                    isIconOnly
+                    size="sm"
+                    variant="ghost"
+                    icon={<Icon icon={RefreshCw} size="sm" />}
+                    onClick={() => run("audio/refresh", {}, true)}
                   />
-                )}
-                <HStack gap={4} vAlign="center" wrap="wrap">
-                  <StackItem size="fill">
-                    <VStack gap={0}>
-                      <Text weight="semibold">
-                        VB-CABLE: {a.channels[0].name}
-                      </Text>
-                      <Text type="supporting" color="secondary">
-                        Free. RazerLite downloads it from vb-audio.com and
-                        installs it.
-                      </Text>
-                    </VStack>
-                  </StackItem>
-                  {missing("game") ? (
-                    <Button
-                      label="Install"
-                      variant="primary"
-                      icon={<Icon icon={Download} size="sm" />}
-                      isDisabled={!!a.task?.busy}
-                      onClick={() => run("audio/install", { what: "cable" })}
+                }
+              >
+                <VStack gap={4}>
+                  {a.task && (
+                    <Banner
+                      status={
+                        a.task.busy
+                          ? "info"
+                          : a.task.message.startsWith("⚠")
+                            ? "warning"
+                            : "success"
+                      }
+                      title={a.task.busy ? "Working…" : "Setup"}
+                      description={a.task.message.replace(/^⚠ /, "")}
                     />
-                  ) : (
-                    <Badge label="Installed" variant="green" />
                   )}
-                </HStack>
-                <HStack gap={4} vAlign="center" wrap="wrap">
-                  <StackItem size="fill">
-                    <VStack gap={0}>
-                      <Text weight="semibold">
-                        VB-CABLE A+B: {a.channels[1].name} and{" "}
-                        {a.channels[2].name}
-                      </Text>
-                      <Text type="supporting" color="secondary">
-                        Donationware: get it once on vb-audio.com (RazerLite
-                        opens the page), then press Install; RazerLite finds it
-                        in your Downloads folder.
-                      </Text>
-                    </VStack>
-                  </StackItem>
-                  {missing("chat") || missing("media") ? (
-                    <Button
-                      label="Install"
-                      variant="secondary"
-                      icon={<Icon icon={Download} size="sm" />}
-                      isDisabled={!!a.task?.busy}
-                      onClick={() => run("audio/install", { what: "ab" })}
-                    />
-                  ) : (
-                    <Badge label="Installed" variant="green" />
-                  )}
-                </HStack>
-              </VStack>
-            </Section>
-          </Wide>
-        )}
+                  <HStack gap={4} vAlign="center" wrap="wrap">
+                    <StackItem size="fill">
+                      <VStack gap={0}>
+                        <Text weight="semibold">
+                          VB-CABLE: {a.channels[0].name}
+                        </Text>
+                        <Text type="supporting" color="secondary">
+                          Free. RazerLite downloads it from vb-audio.com and
+                          installs it.
+                        </Text>
+                      </VStack>
+                    </StackItem>
+                    {missing("game") ? (
+                      <Button
+                        label="Install"
+                        variant="primary"
+                        icon={<Icon icon={Download} size="sm" />}
+                        isDisabled={!!a.task?.busy}
+                        onClick={() => run("audio/install", { what: "cable" })}
+                      />
+                    ) : (
+                      <Badge label="Installed" variant="green" />
+                    )}
+                  </HStack>
+                  <HStack gap={4} vAlign="center" wrap="wrap">
+                    <StackItem size="fill">
+                      <VStack gap={0}>
+                        <Text weight="semibold">
+                          Optional: VB-CABLE A+B, separate {a.channels[1].name}{" "}
+                          and {a.channels[2].name} devices
+                        </Text>
+                        <Text type="supporting" color="secondary">
+                          Not needed: without it your chat and music apps are
+                          sorted by app (see below). Want real devices for them
+                          too? It's donationware: get it on vb-audio.com
+                          (RazerLite opens the page), then press Install;
+                          RazerLite finds it in your Downloads folder.
+                        </Text>
+                      </VStack>
+                    </StackItem>
+                    {!a.cables.includes("chat") ? (
+                      <Button
+                        label="Install"
+                        variant="secondary"
+                        icon={<Icon icon={Download} size="sm" />}
+                        isDisabled={!!a.task?.busy}
+                        onClick={() => run("audio/install", { what: "ab" })}
+                      />
+                    ) : (
+                      <Badge label="Installed" variant="green" />
+                    )}
+                  </HStack>
+                </VStack>
+              </Section>
+            </Wide>
+          )}
 
         {a.channels.map((c) => (
           <ChannelCard

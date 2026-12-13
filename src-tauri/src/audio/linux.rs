@@ -203,7 +203,7 @@ mod tests {
         let mut b = LinuxBackend::new(shared.clone());
         assert!(b.supported());
         let before = pactl(&["get-default-sink"]).unwrap();
-        let ch = |n: &str| Channel { name: n.into(), endpoint: String::new(), volume: 100, muted: false };
+        let ch = |n: &str| Channel { name: n.into(), endpoint: String::new(), volume: 100, muted: false, apps: vec![] };
         let mut cfg = Config { enabled: true, channels: [ch("Game"), ch("Voice Chat"), ch("Media")], output: String::new(), chatmix: 0, set_defaults: true };
         let off = Config { enabled: false, ..cfg.clone() };
         let mut st = Settings::default();
